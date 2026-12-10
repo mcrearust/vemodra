@@ -36,7 +36,6 @@ Vemodra dibangun untuk kamu yang cuma mau dengerin musik dengan tenang—tanpa g
 * **Zero-Ads (Bebas Iklan)** — Putar lagu sepuasnya tanpa jeda iklan audio maupun pop-up banner yang mengganggu.
 * **Tanpa Login / Register** — Berbasis *Local-First*. Instal, buka aplikasi, langsung putar musik. Tidak perlu daftar email atau verifikasi akun.
 * **Impor Playlist dari Spotify** — Pindah dari Spotify? Cukup impor daftar lagu/playlist kamu langsung ke Vemodra dengan cepat.
-* **Estetika Dark-Mode Audiophile** — Tampilan minimalis bernuansa *Obsidian Black* & ungu yang nyaman di mata dan ringan dijalankan di HP maupun PC.
 
 ---
 
