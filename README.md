@@ -42,7 +42,3 @@ Vemodra dibangun untuk kamu yang cuma mau dengerin musik dengan tenang—tanpa g
 ## Cara Update / Laporkan Bug
 
 Kalau nemu kendala atau mau request fitur baru, langsung buka tab [**Issues**](https://github.com/mcrearust/vemodra/issues) di repository ini.
-
-<div align="center">
-  <sub>Dibuat oleh <b>mcrearust</b> • <a href="https://vemodra.web.id">vemodra.web.id</a></sub>
-</div>
