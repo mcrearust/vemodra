@@ -1,0 +1,284 @@
+import { NativeModules, Platform } from 'react-native';
+import { Track } from '../../types/music';
+
+/**
+ * On-device YouTube audio resolution.
+ *
+ * The native side uses NewPipeExtractor to obtain a signed googlevideo URL
+ * (audio-only m4a/opus). There is no server-side fallback anymore: when this
+ * returns nothing, playback simply stops for that track.
+ *
+ * The JS cache is a mirror of the native cache. It avoids a bridge round-trip
+ * for every tap and lets prewarm results be reused immediately.
+ */
+
+const NativeStreamResolver: any =
+  Platform.OS === 'android' ? NativeModules.VemodraStreamResolver : null;
+
+export const isNativeStreamResolverAvailable = Boolean(NativeStreamResolver);
+
+const NATIVE_TIMEOUT_MS = 10_000;
+const CACHE_SAFETY_MARGIN_MS = 60_000;
+const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 80;
+const PREWARM_DEDUPE_MS = 30_000;
+
+interface ResolvedAudio {
+  url: string;
+  mimeType?: string;
+  bitrate?: number;
+  videoId?: string;
+  title?: string;
+  duration?: number;
+  expiresAt: number;
+  itag?: number;
+  quality?: string;
+}
+
+const resolvedCache = new Map<string, ResolvedAudio>();
+const prewarmRequestedAt = new Map<string, number>();
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('stream-resolve-timeout'));
+    }, ms);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+function extractVideoId(track: Track): string | null {
+  const id = (track.id || '').replace(/^yt_/, '').trim();
+  if (!id || id.startsWith('sp_')) return null;
+  if (/^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+
+  const url = track.url || '';
+  const match = url.match(
+    /(?:[?&]v=|\/v\/|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/
+  );
+  return match ? match[1] : null;
+}
+
+function cacheKeyFor(track: Track): string | null {
+  const videoId = extractVideoId(track);
+  if (videoId) return `id:${videoId}`;
+
+  const title = (track.title || '').trim();
+  if (!title) return null;
+  const artist = (track.artist || '').trim();
+  return `q:${`${title} ${artist}`.trim().toLowerCase()}`;
+}
+
+function isLocalTrack(track: Track): boolean {
+  const url = track.url || '';
+  return Boolean(
+    track.isLocal ||
+      url.startsWith('file://') ||
+      url.startsWith('content://') ||
+      url.startsWith('asset://')
+  );
+}
+
+function storeResolved(key: string, result: any): string | null {
+  if (!result || typeof result.url !== 'string' || result.url.length === 0) {
+    return null;
+  }
+
+  const expiresAt =
+    typeof result.expiresAt === 'number' && result.expiresAt > 0
+      ? result.expiresAt
+      : Date.now() + DEFAULT_TTL_MS;
+
+  resolvedCache.set(key, {
+    url: result.url,
+    mimeType: result.mimeType,
+    bitrate: result.bitrate,
+    videoId: result.videoId,
+    title: result.title,
+    duration: result.duration,
+    expiresAt,
+    itag: result.itag,
+    quality: result.quality,
+  });
+
+  if (resolvedCache.size > MAX_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [cacheKey, value] of resolvedCache) {
+      if (value.expiresAt - CACHE_SAFETY_MARGIN_MS <= now) {
+        resolvedCache.delete(cacheKey);
+      }
+    }
+    while (resolvedCache.size > MAX_CACHE_ENTRIES) {
+      const oldest = resolvedCache.keys().next().value;
+      if (!oldest) break;
+      resolvedCache.delete(oldest);
+    }
+  }
+
+  return result.url;
+}
+
+function getCached(key: string): string | null {
+  const entry = resolvedCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt - CACHE_SAFETY_MARGIN_MS <= Date.now()) {
+    resolvedCache.delete(key);
+    return null;
+  }
+  return entry.url;
+}
+
+/**
+ * Drop a resolved URL from both the JS mirror and the native cache.
+ *
+ * Called when playback fails mid-stream: a googlevideo URL can die before its
+ * nominal TTL (403/throttle/expired signature), and retrying the same URL will
+ * keep failing. Clearing it forces the next play to extract a fresh stream.
+ */
+export function invalidateStreamUrl(track: Track | null | undefined): void {
+  if (!track) return;
+
+  const key = cacheKeyFor(track);
+  if (key) {
+    resolvedCache.delete(key);
+    prewarmRequestedAt.delete(key);
+  }
+
+  const videoId = extractVideoId(track);
+  const title = (track.title || '').trim();
+  const artist = (track.artist || '').trim();
+
+  try {
+    NativeStreamResolver?.invalidate?.(
+      videoId,
+      title || null,
+      artist || null
+    );
+  } catch {}
+}
+
+/**
+ * Resolve a playable audio URL on-device.
+ *
+ * Returns `null` when the native resolver is unavailable, the track is not a
+ * YouTube track, or extraction failed. Callers should then fall back to the
+ * VPS stream endpoint.
+ */
+export async function resolveAudioUrl(
+  track: Track,
+  options?: { force?: boolean }
+): Promise<string | null> {
+  if (!track) return null;
+
+  if (isLocalTrack(track)) {
+    return track.url || null;
+  }
+
+  if (!NativeStreamResolver) return null;
+
+  const key = cacheKeyFor(track);
+  if (!key) return null;
+
+  if (options?.force) {
+    invalidateStreamUrl(track);
+  }
+
+  const cached = getCached(key);
+  if (cached) return cached;
+
+  const videoId = extractVideoId(track);
+  const title = (track.title || '').trim();
+  const artist = (track.artist || '').trim();
+  if (!videoId && !title) return null;
+
+  const nativePromise: Promise<any> = NativeStreamResolver.resolve(
+    videoId,
+    title || null,
+    artist || null
+  );
+
+  // The native call keeps running after a JS-side timeout; cache the late
+  // result so the next tap is instant.
+  nativePromise.catch(() => {});
+
+  try {
+    const result = await withTimeout(nativePromise, NATIVE_TIMEOUT_MS);
+    return storeResolved(key, result);
+  } catch (error) {
+    nativePromise
+      .then((result: any) => storeResolved(key, result))
+      .catch(() => {});
+    if (__DEV__) {
+      console.warn(
+        '[StreamResolver] native resolve failed:',
+        (error as any)?.message || error
+      );
+    }
+    return null;
+  }
+}
+
+/**
+ * Start resolving in the background. Used on press-in and list renders so the
+ * URL is ready before the user taps play. Deduplicated for a short window.
+ */
+export function prewarmStreamUrl(track: Track | null | undefined): void {
+  if (!track || !NativeStreamResolver || isLocalTrack(track)) return;
+
+  const key = cacheKeyFor(track);
+  if (!key) return;
+  if (getCached(key)) return;
+
+  const now = Date.now();
+  const lastRequested = prewarmRequestedAt.get(key) || 0;
+  if (now - lastRequested < PREWARM_DEDUPE_MS) return;
+  prewarmRequestedAt.set(key, now);
+
+  if (prewarmRequestedAt.size > MAX_CACHE_ENTRIES * 2) {
+    for (const [cacheKey, requestedAt] of prewarmRequestedAt) {
+      if (now - requestedAt > PREWARM_DEDUPE_MS * 4) {
+        prewarmRequestedAt.delete(cacheKey);
+      }
+    }
+  }
+
+  const videoId = extractVideoId(track);
+  const title = (track.title || '').trim();
+  const artist = (track.artist || '').trim();
+  if (!videoId && !title) return;
+
+  try {
+    NativeStreamResolver.prewarm(
+      videoId,
+      title || null,
+      artist || null
+    );
+  } catch {}
+}
+
+/** Clear both the JS mirror cache and the native URL cache. */
+export function clearStreamResolverCache(): void {
+  resolvedCache.clear();
+  prewarmRequestedAt.clear();
+  try {
+    NativeStreamResolver?.clearCache?.();
+  } catch {}
+}
+
+/** Optional early init so the first resolve does not pay NewPipe setup cost. */
+export async function initializeStreamResolver(): Promise<void> {
+  if (!NativeStreamResolver?.initialize) return;
+  try {
+    await NativeStreamResolver.initialize();
+  } catch {}
+}
