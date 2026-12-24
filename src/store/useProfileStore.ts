@@ -9,7 +9,7 @@ import { PlayerStats, Track } from '../types/music';
 
 const DEFAULT_NAME = 'Guest';
 const DEFAULT_BIO = '';
-const DEFAULT_BANNER = '#000000';
+const DEFAULT_BANNER = '#1D232A';
 const AVATAR_FILE_NAME = 'vemodra_user_avatar.jpg';
 const BANNER_FILE_NAME = 'vemodra_user_banner.jpg';
 

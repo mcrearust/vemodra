@@ -13,6 +13,7 @@ import {
   PanResponder,
   Platform,
   StatusBar,
+  AccessibilityInfo,
 } from 'react-native';
 import Image from '../common/ArtworkImage';
 import {
@@ -29,19 +30,18 @@ import {
 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { usePlayerStore, usePlaybackPosition } from '../../store/usePlayerStore';
-import { PALETTE } from '../../theme/colors';
+import { GRADIENTS, PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { TactileButton } from '../common/TactileButton';
 import { TrackMenuModal } from './TrackMenuModal';
 import { LyricCardModal } from './LyricCardModal';
 import { CanvasVideoBackdrop } from './CanvasVideoBackdrop';
-import { AppleMusicLyricLine } from './AppleMusicLyricLine';
+import { AppleMusicLyricLine, LyricWordTiming } from './AppleMusicLyricLine';
 import { useProfileStore } from '../../store/useProfileStore';
 import { MusicSearchService } from '../../services/metadata/musicSearchService';
 import { useArtistStore } from '../../store/useArtistStore';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 76, Math.max(220, SCREEN_HEIGHT * 0.32));
-// Top-half Canvas terminates cleanly right at the Song Title & Artist boundary
 const CANVAS_SECTION_HEIGHT = Math.round(
   (Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 8 : 48) +
   52 +
@@ -58,8 +58,84 @@ const formatTime = (seconds: number) => {
 interface LyricLine {
   id: number;
   time: number;
+  endTime: number;
   text: string;
+  words: LyricWordTiming[];
 }
+
+const buildProportionalWords = (cleanText: string): LyricWordTiming[] => {
+  const tokens = cleanText.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  const weights = tokens.map((word) => {
+    let w = Math.max(1.2, word.length);
+    if (/[,.!?;:]$/.test(word)) w += 1.4;
+    return w;
+  });
+  const total = weights.reduce((acc, w) => acc + w, 0) || 1;
+  let cursor = 0;
+  return tokens.map((word, idx) => {
+    const share = weights[idx] / total;
+    const startRatio = cursor;
+    const endRatio = idx === tokens.length - 1 ? 1 : Math.min(1, cursor + share);
+    cursor = endRatio;
+    return { text: word, startRatio, endRatio };
+  });
+};
+
+const parseInlineWordTimings = (
+  rawAfterStamp: string,
+  lineStartTime: number
+): { cleanText: string; inlineWords: LyricWordTiming[] | null; lastInlineTime: number | null } => {
+  const inlineRegex = /<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>/g;
+  const matches = [...rawAfterStamp.matchAll(inlineRegex)];
+  if (matches.length === 0) {
+    return { cleanText: rawAfterStamp.trim(), inlineWords: null, lastInlineTime: null };
+  }
+
+  const toSec = (m: RegExpMatchArray) => {
+    const mins = parseInt(m[1], 10);
+    const secs = parseInt(m[2], 10);
+    let frac = 0;
+    if (m[3]) {
+      const len = m[3].length;
+      frac = parseInt(m[3], 10) / (len === 1 ? 10 : len === 2 ? 100 : 1000);
+    }
+    return mins * 60 + secs + frac;
+  };
+
+  const parts: Array<{ text: string; start: number }> = [];
+  let cursor = 0;
+  let currentStart = lineStartTime;
+  for (const m of matches) {
+    const seg = rawAfterStamp.slice(cursor, m.index ?? cursor).trim();
+    if (seg) {
+      parts.push({ text: seg, start: currentStart });
+    }
+    currentStart = toSec(m);
+    cursor = (m.index ?? 0) + m[0].length;
+  }
+  const tail = rawAfterStamp.slice(cursor).trim();
+  if (tail) {
+    parts.push({ text: tail, start: currentStart });
+  }
+
+  const cleanText = rawAfterStamp.replace(inlineRegex, '').replace(/\s+/g, ' ').trim();
+  if (parts.length === 0 || !cleanText) {
+    return { cleanText, inlineWords: null, lastInlineTime: null };
+  }
+
+  const lastStart = parts[parts.length - 1].start;
+  const estimatedEnd = Math.max(lastStart + 0.6, lineStartTime + 1.2);
+  const span = Math.max(0.5, estimatedEnd - lineStartTime);
+  const inlineWords: LyricWordTiming[] = parts.map((p, idx) => {
+    const s = Math.max(0, Math.min(1, (p.start - lineStartTime) / span));
+    const nextStart = idx < parts.length - 1 ? parts[idx + 1].start : estimatedEnd;
+    const e = idx === parts.length - 1 ? 1 : Math.max(s + 0.02, Math.min(1, (nextStart - lineStartTime) / span));
+    return { text: p.text, startRatio: s, endRatio: e };
+  });
+
+  return { cleanText, inlineWords, lastInlineTime: estimatedEnd };
+};
 
 const isCreditOrMetaLine = (rawText: string): boolean => {
   const text = rawText.trim();
@@ -78,12 +154,12 @@ const isCreditOrMetaLine = (rawText: string): boolean => {
   return false;
 };
 
-const parseLRC = (lrcString: string): LyricLine[] => {
+const parseLRC = (lrcString: string, trackDuration?: number): LyricLine[] => {
   if (!lrcString) return [];
   const rawLines = lrcString.split('\n');
-  const syncedList: LyricLine[] = [];
+  const syncedList: Array<LyricLine & { lastInlineTime?: number | null }> = [];
   const plainList: LyricLine[] = [];
-  const timeRegex = /\[(\d{2}):(\d{2}(?:\.\d{2,3})?)\]/g;
+  const timeRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
   let offsetSeconds = 0;
 
   for (const line of rawLines) {
@@ -91,7 +167,11 @@ const parseLRC = (lrcString: string): LyricLine[] => {
     if (offsetMatch) {
       const ms = parseInt(offsetMatch[1], 10);
       if (!isNaN(ms)) {
-        offsetSeconds = ms / 1000;
+        const rawOffset = ms / 1000;
+        // Ignore corrupted offsets outside +-10s
+        if (Math.abs(rawOffset) <= 10) {
+          offsetSeconds = rawOffset;
+        }
       }
     }
   }
@@ -103,26 +183,83 @@ const parseLRC = (lrcString: string): LyricLine[] => {
 
     const matches = [...trimmed.matchAll(timeRegex)];
     if (matches.length > 0) {
-      const cleanText = trimmed.replace(timeRegex, '').trim();
-      if (cleanText && !isCreditOrMetaLine(cleanText)) {
+      const rawContent = trimmed.replace(timeRegex, '').trim();
+      const plainCandidate = rawContent.replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim();
+      if (plainCandidate && !isCreditOrMetaLine(plainCandidate)) {
         matches.forEach((m) => {
           const minutes = parseInt(m[1], 10);
-          const seconds = parseFloat(m[2]);
-          const adjustedTime = Math.max(0, minutes * 60 + seconds - offsetSeconds);
-          syncedList.push({
-            id: idx,
-            time: adjustedTime,
-            text: cleanText,
-          });
+          const seconds = parseInt(m[2], 10);
+          let frac = 0;
+          if (m[3]) {
+            const len = m[3].length;
+            frac = parseInt(m[3], 10) / (len === 1 ? 10 : len === 2 ? 100 : 1000);
+          }
+          const adjustedTime = Math.max(0, minutes * 60 + seconds + frac - offsetSeconds);
+          const { cleanText, inlineWords, lastInlineTime } = parseInlineWordTimings(
+            rawContent,
+            adjustedTime
+          );
+          if (cleanText && !isCreditOrMetaLine(cleanText)) {
+            syncedList.push({
+              id: idx,
+              time: adjustedTime,
+              endTime: -1,
+              text: cleanText,
+              words: inlineWords || buildProportionalWords(cleanText),
+              lastInlineTime,
+            });
+          }
         });
       }
     } else if (!isCreditOrMetaLine(trimmed)) {
-      plainList.push({ id: idx, time: -1, text: trimmed });
+      plainList.push({
+        id: idx,
+        time: -1,
+        endTime: -1,
+        text: trimmed,
+        words: buildProportionalWords(trimmed),
+      });
     }
   });
 
   if (syncedList.length > 0) {
-    return syncedList.sort((a, b) => a.time - b.time);
+    const zeroTimeCount = syncedList.filter((l) => l.time === 0).length;
+    if (syncedList.length >= 4 && zeroTimeCount / syncedList.length > 0.5) {
+      // Corrupt LRC where most timestamps collapsed to 00:00: show as plain text
+      return syncedList.map((l) => ({
+        id: l.id,
+        time: -1,
+        endTime: -1,
+        text: l.text,
+        words: l.words,
+      }));
+    }
+
+    const sorted = syncedList.sort((a, b) => a.time - b.time);
+    return sorted.map((line, i) => {
+      const wordCount = Math.max(1, line.words.length);
+      const naturalDur = Math.max(1.8, Math.min(8.5, wordCount * 0.44 + 0.7));
+      let endTime: number;
+      if (line.lastInlineTime && line.lastInlineTime > line.time + 0.3) {
+        endTime = line.lastInlineTime;
+      } else if (i < sorted.length - 1) {
+        const gap = Math.max(0.6, sorted[i + 1].time - line.time);
+        endTime = line.time + Math.min(gap, naturalDur);
+      } else {
+        const maxEnd =
+          trackDuration && trackDuration > line.time
+            ? trackDuration
+            : line.time + naturalDur;
+        endTime = Math.min(maxEnd, line.time + naturalDur);
+      }
+      return {
+        id: line.id,
+        time: line.time,
+        endTime,
+        text: line.text,
+        words: line.words,
+      };
+    });
   }
 
   return plainList;
@@ -156,6 +293,7 @@ export const NowPlayingModal: React.FC = () => {
   const modalOpacity = useRef(new Animated.Value(0)).current;
   const tabContentOpacity = useRef(new Animated.Value(1)).current;
   const tabContentOffsetY = useRef(new Animated.Value(0)).current;
+  const reduceMotionRef = useRef(false);
   const [activeView, setActiveView] = useState<'player' | 'lyrics'>('player');
   const [optimisticSeekPos, setOptimisticSeekPos] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
@@ -166,11 +304,14 @@ export const NowPlayingModal: React.FC = () => {
   const sliderWidthRef = useRef<number>(SCREEN_WIDTH - 48);
   const sliderLayoutXRef = useRef<number>(24);
   const [lyrics, setLyrics] = useState<string>('');
+  const [lyricsTrackId, setLyricsTrackId] = useState<string | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState<boolean>(false);
   const [isUserDraggingLyrics, setIsUserDraggingLyrics] = useState<boolean>(false);
   const [lyricsViewportHeight, setLyricsViewportHeight] = useState<number>(Math.round(SCREEN_HEIGHT * 0.56));
   const [isTrackMenuVisible, setIsTrackMenuVisible] = useState<boolean>(false);
   const [isLyricCardVisible, setIsLyricCardVisible] = useState<boolean>(false);
+  const [longPressedLine, setLongPressedLine] = useState<{ index: number; text: string } | null>(null);
+  const [initialCardLineIndex, setInitialCardLineIndex] = useState<number | null>(null);
   const [imageFailed, setImageFailed] = useState<boolean>(false);
   const [activeCanvasUrl, setActiveCanvasUrl] = useState<string | null>(null);
 
@@ -187,47 +328,66 @@ export const NowPlayingModal: React.FC = () => {
   }, [currentTrack?.artwork, currentTrack?.id, imageFailed]);
 
   const seekTimeoutRef = useRef<any>(null);
-  const lyricsScrollRef = useRef<any>(null);
+  const lyricsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const dragTimerRef = useRef<any>(null);
   const lineOffsetsRef = useRef<Record<number, number>>({});
 
   useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => { });
+  }, []);
+
+  useEffect(() => {
     setImageFailed(false);
     setOptimisticSeekPos(null);
+    setLongPressedLine(null);
+    setInitialCardLineIndex(null);
     lineOffsetsRef.current = {};
   }, [currentTrack?.id]);
 
-  // Reset to Player tab & animate smooth modal slide-up/down
   useEffect(() => {
     if (isNowPlayingModalVisible) {
       setShouldRender(true);
-      modalTranslateY.setValue(52);
+      if (reduceMotionRef.current) {
+        modalTranslateY.setValue(0);
+        modalOpacity.setValue(1);
+        return;
+      }
+      modalTranslateY.setValue(48);
       modalOpacity.setValue(0);
       Animated.parallel([
         Animated.timing(modalTranslateY, {
           toValue: 0,
-          duration: 260,
+          duration: 240,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(modalOpacity, {
           toValue: 1,
-          duration: 220,
+          duration: 200,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]).start();
     } else if (shouldRender) {
+      if (reduceMotionRef.current) {
+        setShouldRender(false);
+        setActiveView('player');
+        return;
+      }
       Animated.parallel([
         Animated.timing(modalTranslateY, {
-          toValue: 56,
-          duration: 200,
+          toValue: 48,
+          duration: 180,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(modalOpacity, {
           toValue: 0,
-          duration: 180,
+          duration: 160,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -238,28 +398,30 @@ export const NowPlayingModal: React.FC = () => {
     }
   }, [isNowPlayingModalVisible]);
 
-  // Smooth crossfade & subtle rise when switching between Lagu and Lirik
   useEffect(() => {
-    tabContentOpacity.setValue(0.35);
-    tabContentOffsetY.setValue(10);
+    if (reduceMotionRef.current) {
+      tabContentOpacity.setValue(1);
+      tabContentOffsetY.setValue(0);
+      return;
+    }
+    tabContentOpacity.setValue(0.4);
+    tabContentOffsetY.setValue(8);
     Animated.parallel([
       Animated.timing(tabContentOpacity, {
         toValue: 1,
-        duration: 200,
+        duration: 190,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(tabContentOffsetY, {
         toValue: 0,
-        duration: 200,
+        duration: 190,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]).start();
   }, [activeView]);
 
-  // Animated canvas requires a server-side YouTube lookup in the old backend.
-  // On-device mode skips it and simply shows the static artwork.
   useEffect(() => {
     setActiveCanvasUrl(null);
   }, [isNowPlayingModalVisible, currentTrack?.id]);
@@ -272,28 +434,47 @@ export const NowPlayingModal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (currentTrack) {
-      setIsLoadingLyrics(true);
-      setLyrics('');
-      MusicSearchService.getLyrics(currentTrack.title, currentTrack.artist, currentTrack.duration)
-        .then((res) => {
-          setLyrics(res.lyrics || '');
-        })
-        .catch(() => setLyrics(''))
-        .finally(() => setIsLoadingLyrics(false));
-    }
+    if (!currentTrack) return;
+    let cancelled = false;
+    const requestedTrackId = currentTrack.id;
+    setIsLoadingLyrics(true);
+    setLyrics('');
+    setLyricsTrackId(null);
+
+    MusicSearchService.getLyrics(
+      currentTrack.title,
+      currentTrack.artist,
+      currentTrack.duration || durationRef.current
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setLyrics(res.lyrics || '');
+        setLyricsTrackId(requestedTrackId);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLyrics('');
+        setLyricsTrackId(requestedTrackId);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingLyrics(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTrack?.id]);
 
   const currentDisplayPos = isScrubbing
     ? scrubPosition
     : optimisticSeekPos !== null
-    ? optimisticSeekPos
-    : position;
+      ? optimisticSeekPos
+      : position;
   const progressPercent = duration > 0 ? Math.min((currentDisplayPos / duration) * 100, 100) : 0;
 
   const calculateScrubPosition = (pageX: number) => {
     const startX = sliderLayoutXRef.current;
-    const width = sliderWidthRef.current || (SCREEN_WIDTH - 48);
+    const width = sliderWidthRef.current || SCREEN_WIDTH - 48;
     const relX = pageX - startX;
     const ratio = Math.max(0, Math.min(relX / width, 1));
     return ratio * (durationRef.current || 1);
@@ -324,7 +505,7 @@ export const NowPlayingModal: React.FC = () => {
         setIsScrubbing(false);
         try {
           await seekTo(targetSeconds);
-        } catch {}
+        } catch { }
         if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
         seekTimeoutRef.current = setTimeout(() => {
           setOptimisticSeekPos(null);
@@ -344,50 +525,53 @@ export const NowPlayingModal: React.FC = () => {
     }
   };
 
-  const parsedLyrics = React.useMemo(() => parseLRC(lyrics), [lyrics]);
+  const parsedLyrics = React.useMemo(() => {
+    if (!currentTrack || lyricsTrackId !== currentTrack.id) return [];
+    return parseLRC(lyrics, currentTrack.duration || duration);
+  }, [lyrics, lyricsTrackId, currentTrack?.id, currentTrack?.duration, duration]);
   const isLrcSynced = parsedLyrics.some((l) => l.time >= 0);
 
   let activeLineIndex = -1;
   if (isLrcSynced && parsedLyrics.length > 0) {
-    const effectiveTime = currentDisplayPos + 0.32;
-    for (let i = 0; i < parsedLyrics.length; i++) {
-      if (parsedLyrics[i].time <= effectiveTime) {
-        activeLineIndex = i;
-      } else {
-        break;
+    const effectiveTime = currentDisplayPos + 0.08;
+    if (effectiveTime >= parsedLyrics[0].time) {
+      for (let i = 0; i < parsedLyrics.length; i++) {
+        if (parsedLyrics[i].time <= effectiveTime) {
+          activeLineIndex = i;
+        } else {
+          break;
+        }
       }
     }
   }
 
-  // Smooth Apple Music-style auto-scroll tracking active singer line inside full Lyrics view
   useEffect(() => {
-    if (activeView === 'lyrics' && activeLineIndex >= 0 && lyricsScrollRef.current && !isUserDraggingLyrics) {
+    if (
+      activeView === 'lyrics' &&
+      activeLineIndex >= 0 &&
+      lyricsScrollRef.current &&
+      !isUserDraggingLyrics
+    ) {
       const measuredY = lineOffsetsRef.current[activeLineIndex];
       const centerOffset = Math.round(lyricsViewportHeight * 0.34);
-      const targetY = measuredY !== undefined
-        ? Math.max(0, measuredY - centerOffset)
-        : Math.max(0, activeLineIndex * 58 - centerOffset);
-      lyricsScrollRef.current.scrollTo({ y: targetY, animated: true });
+      const targetY =
+        measuredY !== undefined
+          ? Math.max(0, measuredY - centerOffset)
+          : Math.max(0, activeLineIndex * 58 - centerOffset);
+      lyricsScrollRef.current.scrollTo({
+        y: targetY,
+        animated: !reduceMotionRef.current,
+      });
     }
   }, [activeView, activeLineIndex, isUserDraggingLyrics, lyricsViewportHeight]);
 
   useEffect(() => {
-    if (activeView === 'lyrics' && isNowPlayingModalVisible && activeLineIndex >= 0 && lyricsScrollRef.current) {
-      const timer = setTimeout(() => {
-        const measuredY = lineOffsetsRef.current[activeLineIndex];
-        const centerOffset = Math.round(lyricsViewportHeight * 0.34);
-        const targetY = measuredY !== undefined
-          ? Math.max(0, measuredY - centerOffset)
-          : Math.max(0, activeLineIndex * 58 - centerOffset);
-        lyricsScrollRef.current?.scrollTo({ y: targetY, animated: false });
-      }, 160);
-      return () => clearTimeout(timer);
-    }
-  }, [activeView, isNowPlayingModalVisible, parsedLyrics.length, lyricsViewportHeight]);
-
-  useEffect(() => {
     if (!isNowPlayingModalVisible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (longPressedLine) {
+        setLongPressedLine(null);
+        return true;
+      }
       if (isLyricCardVisible) {
         setIsLyricCardVisible(false);
         return true;
@@ -400,9 +584,9 @@ export const NowPlayingModal: React.FC = () => {
       return true;
     });
     return () => sub.remove();
-  }, [isNowPlayingModalVisible, isLyricCardVisible, isTrackMenuVisible, closeNowPlaying]);
+  }, [isNowPlayingModalVisible, longPressedLine, isLyricCardVisible, isTrackMenuVisible, closeNowPlaying]);
 
-  if (!currentTrack) return null;
+  if (!currentTrack || !shouldRender) return null;
 
   const handleLyricLinePress = (line: LyricLine) => {
     if (line.time >= 0) {
@@ -430,8 +614,6 @@ export const NowPlayingModal: React.FC = () => {
     }, 1200);
   };
 
-  if (!currentTrack || !shouldRender) return null;
-
   return (
     <Animated.View
       style={[
@@ -443,9 +625,8 @@ export const NowPlayingModal: React.FC = () => {
       ]}
     >
       <View style={styles.modalRoot}>
-        {/* Top-Half Bounded Video Canvas (shown in Player mode, fading cleanly at Song Title) */}
-        {activeView === 'player' && (
-          activeCanvasUrl ? (
+        {activeView === 'player' &&
+          (activeCanvasUrl ? (
             <CanvasVideoBackdrop
               videoUrl={activeCanvasUrl}
               fallbackArtwork={resolvedNowPlayingArtwork}
@@ -459,12 +640,13 @@ export const NowPlayingModal: React.FC = () => {
                 style={styles.ambientFallbackArt}
                 blurRadius={26}
                 resizeMode="cover"
+                alt=""
               />
               <LinearGradient
                 colors={[
-                  'rgba(9, 8, 13, 0.22)',
-                  'rgba(9, 8, 13, 0.44)',
-                  'rgba(9, 8, 13, 0.84)',
+                  'rgba(11, 13, 16, 0.22)',
+                  'rgba(11, 13, 16, 0.46)',
+                  'rgba(11, 13, 16, 0.86)',
                   PALETTE.base,
                 ]}
                 locations={[0, 0.45, 0.82, 1]}
@@ -473,14 +655,13 @@ export const NowPlayingModal: React.FC = () => {
                 style={StyleSheet.absoluteFill}
               />
             </View>
-          )
-        )}
+          ))}
 
         <View style={styles.container}>
-          {/* Header Bar with Clean Mode Toggle Pill (Lagu | Lirik) */}
+          {/* Header Bar */}
           <View style={styles.header}>
             <TouchableOpacity
-              activeOpacity={0.65}
+              activeOpacity={0.72}
               onPress={closeNowPlaying}
               accessibilityRole="button"
               accessibilityLabel="Tutup pemutar lagu"
@@ -512,21 +693,10 @@ export const NowPlayingModal: React.FC = () => {
                   Lirik
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => setIsLyricCardVisible(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Buat Card Lirik"
-                style={styles.cardActionTab}
-              >
-                <Text style={styles.cardActionTabText} numberOfLines={1}>
-                  Buat Card Lirik
-                </Text>
-              </TouchableOpacity>
             </View>
 
             <TouchableOpacity
-              activeOpacity={0.65}
+              activeOpacity={0.72}
               onPress={() => setIsTrackMenuVisible(true)}
               accessibilityRole="button"
               accessibilityLabel="Opsi lagu"
@@ -543,282 +713,301 @@ export const NowPlayingModal: React.FC = () => {
               transform: [{ translateY: tabContentOffsetY }],
             }}
           >
-          {activeView === 'player' ? (
-            <View style={styles.playerBody}>
-              {/* Album Cover centered over the half-height Canvas backdrop */}
-              <View style={styles.artworkContainer}>
-                <View style={styles.artworkFrame}>
-                  <Image
-                    source={{
-                      uri: resolvedNowPlayingArtwork,
-                      cache: 'force-cache',
-                    }}
-                    style={styles.artworkImage}
-                    onError={() => setImageFailed(true)}
-                  />
+            {activeView === 'player' ? (
+              <View style={styles.playerBody}>
+                <View style={styles.artworkContainer}>
+                  <View style={styles.artworkFrame}>
+                    <Image
+                      source={{
+                        uri: resolvedNowPlayingArtwork,
+                        cache: 'force-cache',
+                      }}
+                      style={styles.artworkImage}
+                      alt={`Sampul ${currentTrack.title}`}
+                      onError={() => setImageFailed(true)}
+                    />
+                  </View>
                 </View>
-              </View>
 
-              {/* Track Title, Artist & Favorite Button (marks boundary where Canvas fades to Obsidian) */}
-              <View style={styles.trackInfoSection}>
-                <View style={styles.titleWrapper}>
-                  <Text numberOfLines={1} style={styles.trackTitle}>
-                    {currentTrack.title}
-                  </Text>
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => {
-                      closeNowPlaying();
-                      openArtist(currentTrack.artist);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Lihat profil ${currentTrack.artist}`}
-                    style={styles.artistPressable}
-                  >
-                    <Text numberOfLines={1} style={styles.trackArtist}>
-                      {currentTrack.artist}
+                <View style={styles.trackInfoSection}>
+                  <View style={styles.titleWrapper}>
+                    <Text numberOfLines={1} style={styles.trackTitle}>
+                      {currentTrack.title}
                     </Text>
+                    <TouchableOpacity
+                      activeOpacity={0.74}
+                      onPress={() => {
+                        closeNowPlaying();
+                        openArtist(currentTrack.artist);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Lihat profil ${currentTrack.artist}`}
+                      style={styles.artistPressable}
+                    >
+                      <Text numberOfLines={1} style={styles.trackArtist}>
+                        {currentTrack.artist}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    activeOpacity={0.74}
+                    onPress={toggleLikeCurrentTrack}
+                    accessibilityRole="button"
+                    accessibilityLabel={isLiked ? 'Hapus dari favorit' : 'Simpan ke favorit'}
+                    style={styles.likeHeartBtn}
+                  >
+                    <Heart
+                      size={24}
+                      color={isLiked ? PALETTE.steelAccent : PALETTE.textSecondary}
+                      fill={isLiked ? PALETTE.steelAccent : 'transparent'}
+                    />
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={toggleLikeCurrentTrack}
-                  accessibilityRole="button"
-                  accessibilityLabel={isLiked ? 'Hapus dari favorit' : 'Simpan ke favorit'}
-                  style={styles.likeHeartBtn}
-                >
-                  <Heart
-                    size={24}
-                    color={isLiked ? PALETTE.coralAccent : PALETTE.zincSoft}
-                    fill={isLiked ? PALETTE.coralAccent : 'transparent'}
-                  />
-                </TouchableOpacity>
-              </View>
+                <View style={styles.progressSection}>
+                  <View
+                    onLayout={handleSliderLayout}
+                    {...sliderPanResponder.panHandlers}
+                    style={styles.sliderTouchTarget}
+                    accessibilityRole="adjustable"
+                    accessibilityLabel="Posisi pemutaran lagu"
+                  >
+                    <View style={styles.trackBackground}>
+                      <View style={[styles.trackFill, { width: `${progressPercent}%` }]} />
+                      <View
+                        style={[
+                          styles.sliderThumb,
+                          isScrubbing && styles.sliderThumbActive,
+                          { left: `${Math.max(0, Math.min(progressPercent - 2, 97))}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
 
-              {/* Progress Slider */}
-              <View style={styles.progressSection}>
-                <View
-                  onLayout={handleSliderLayout}
-                  {...sliderPanResponder.panHandlers}
-                  style={styles.sliderTouchTarget}
-                >
-                  <View style={styles.trackBackground}>
-                    <View style={[styles.trackFill, { width: `${progressPercent}%` }]} />
-                    <View
-                      style={[
-                        styles.sliderThumb,
-                        isScrubbing && styles.sliderThumbActive,
-                        { left: `${Math.max(0, Math.min(progressPercent - 2, 97))}%` },
-                      ]}
-                    />
+                  <View style={styles.timeRow}>
+                    <Text style={styles.timeText}>{formatTime(currentDisplayPos)}</Text>
+                    <Text style={styles.timeText}>{formatTime(duration)}</Text>
                   </View>
                 </View>
 
-                <View style={styles.timeRow}>
-                  <Text style={styles.timeText}>{formatTime(currentDisplayPos)}</Text>
-                  <Text style={styles.timeText}>{formatTime(duration)}</Text>
-                </View>
-              </View>
+                <View style={styles.controlsDeck}>
+                  <TactileButton
+                    onPress={toggleShuffle}
+                    style={styles.deckAuxBtn}
+                    accessibilityLabel={isShuffleEnabled ? 'Matikan acak lagu' : 'Aktifkan acak lagu'}
+                    accessibilityState={{ selected: isShuffleEnabled }}
+                  >
+                    <View style={styles.auxToggleInner}>
+                      <Shuffle
+                        size={22}
+                        color={isShuffleEnabled ? PALETTE.steelAccent : PALETTE.textMuted}
+                      />
+                      {isShuffleEnabled && <View style={styles.activeToggleIndicator} />}
+                    </View>
+                  </TactileButton>
 
-              {/* Playback Controls Deck */}
-              <View style={styles.controlsDeck}>
-                <TactileButton
-                  onPress={toggleShuffle}
-                  style={styles.deckAuxBtn}
-                  accessibilityLabel={isShuffleEnabled ? 'Matikan acak lagu' : 'Aktifkan acak lagu'}
-                  accessibilityState={{ selected: isShuffleEnabled }}
-                >
-                  <Shuffle
-                    size={22}
-                    color={isShuffleEnabled ? PALETTE.coralAccent : PALETTE.zincMuted}
-                  />
-                </TactileButton>
+                  <TactileButton
+                    onPress={skipPrevious}
+                    style={styles.deckSkipBtn}
+                    accessibilityLabel="Lagu sebelumnya"
+                  >
+                    <SkipBack size={29} color={PALETTE.textPrimary} fill={PALETTE.textPrimary} />
+                  </TactileButton>
 
-                <TactileButton
-                  onPress={skipPrevious}
-                  style={styles.deckSkipBtn}
-                  accessibilityLabel="Lagu sebelumnya"
-                >
-                  <SkipBack size={29} color={PALETTE.textPrimary} fill={PALETTE.textPrimary} />
-                </TactileButton>
-
-                <TactileButton
-                  onPress={togglePlayPause}
-                  accessibilityLabel={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
-                >
-                  <View style={styles.mainPlayBtn}>
-                    {isLoadingTrack && !isPlaying ? (
-                      <ActivityIndicator size="large" color={PALETTE.coralInk} />
-                    ) : isPlaying ? (
-                      <Pause size={32} color={PALETTE.coralInk} fill={PALETTE.coralInk} />
-                    ) : (
-                      <Play size={32} color={PALETTE.coralInk} fill={PALETTE.coralInk} style={{ marginLeft: 3 }} />
-                    )}
-                  </View>
-                </TactileButton>
-
-                <TactileButton
-                  onPress={skipNext}
-                  style={styles.deckSkipBtn}
-                  accessibilityLabel="Lagu berikutnya"
-                >
-                  <SkipForward size={29} color={PALETTE.textPrimary} fill={PALETTE.textPrimary} />
-                </TactileButton>
-
-                <TactileButton
-                  onPress={toggleRepeat}
-                  style={styles.deckAuxBtn}
-                  accessibilityLabel={`Mode ulangi: ${repeatMode}`}
-                >
-                  {repeatMode === 'track' ? (
-                    <Repeat1 size={22} color={PALETTE.coralAccent} />
-                  ) : (
-                    <Repeat
-                      size={22}
-                      color={repeatMode === 'queue' ? PALETTE.coralAccent : PALETTE.zincMuted}
-                    />
-                  )}
-                </TactileButton>
-              </View>
-            </View>
-          ) : (
-            /* Full-Height Borderless Apple Music Synced Lyrics Mode */
-            <View style={styles.lyricsScreenContainer}>
-              {/* Compact Now-Playing Mini Header */}
-              <View style={styles.lyricsMiniHeader}>
-                <Image
-                  source={{ uri: resolvedNowPlayingArtwork, cache: 'force-cache' }}
-                  style={styles.lyricsMiniArt}
-                />
-                <View style={styles.lyricsMiniMeta}>
-                  <Text numberOfLines={1} style={styles.lyricsMiniTitle}>
-                    {currentTrack.title}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.lyricsMiniArtist}>
-                    {currentTrack.artist}
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={toggleLikeCurrentTrack}
-                  accessibilityRole="button"
-                  accessibilityLabel={isLiked ? 'Hapus dari favorit' : 'Simpan ke favorit'}
-                  style={styles.lyricsMiniIconBtn}
-                >
-                  <Heart
-                    size={20}
-                    color={isLiked ? PALETTE.coralAccent : PALETTE.zincSoft}
-                    fill={isLiked ? PALETTE.coralAccent : 'transparent'}
-                  />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.78}
-                  onPress={togglePlayPause}
-                  accessibilityRole="button"
-                  accessibilityLabel={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
-                  style={styles.lyricsMiniPlayBtn}
-                >
-                  {isPlaying ? (
-                    <Pause size={18} color={PALETTE.coralInk} fill={PALETTE.coralInk} />
-                  ) : (
-                    <Play size={18} color={PALETTE.coralInk} fill={PALETTE.coralInk} style={{ marginLeft: 2 }} />
-                  )}
-                </TouchableOpacity>
-              </View>
-
-              {/* Spacious Borderless Synced Lyrics Viewport */}
-              <View
-                style={styles.fullLyricsViewport}
-                onLayout={(e) => {
-                  const h = e.nativeEvent.layout.height;
-                  if (h > 100) setLyricsViewportHeight(h);
-                }}
-              >
-                {isLoadingLyrics ? (
-                  <View style={styles.lyricsCenterNotice}>
-                    <ActivityIndicator size="small" color={PALETTE.coralAccent} />
-                    <Text style={styles.lyricsNoticeText}>Memuat lirik lagu...</Text>
-                  </View>
-                ) : parsedLyrics.length > 0 ? (
-                  <>
-                    <ScrollView
-                      ref={lyricsScrollRef}
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={styles.fullLyricsScrollContent}
-                      onScrollBeginDrag={handleLyricsScrollBegin}
-                      onScrollEndDrag={handleLyricsScrollEnd}
-                      onMomentumScrollEnd={handleLyricsScrollEnd}
+                  <TactileButton
+                    onPress={togglePlayPause}
+                    accessibilityLabel={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
+                  >
+                    <LinearGradient
+                      colors={GRADIENTS.chromeButton.colors as any}
+                      start={GRADIENTS.chromeButton.start}
+                      end={GRADIENTS.chromeButton.end}
+                      style={styles.mainPlayBtn}
                     >
-                      <View style={{ height: Math.round(lyricsViewportHeight * 0.25) }} />
+                      {isLoadingTrack && !isPlaying ? (
+                        <ActivityIndicator size="large" color={PALETTE.accentInk} />
+                      ) : isPlaying ? (
+                        <Pause size={32} color={PALETTE.accentInk} fill={PALETTE.accentInk} />
+                      ) : (
+                        <Play size={32} color={PALETTE.accentInk} fill={PALETTE.accentInk} style={{ marginLeft: 3 }} />
+                      )}
+                    </LinearGradient>
+                  </TactileButton>
 
-                      {parsedLyrics.map((line, idx) => (
-                        <AppleMusicLyricLine
-                          key={`${line.id}_${idx}`}
-                          text={line.text}
-                          isActive={activeLineIndex === idx}
-                          distance={activeLineIndex >= 0 ? Math.abs(idx - activeLineIndex) : 2}
-                          isInteractive={line.time >= 0}
-                          onLayoutLine={(y) => {
-                            lineOffsetsRef.current[idx] = y;
-                          }}
-                          onPress={() => handleLyricLinePress(line)}
+                  <TactileButton
+                    onPress={skipNext}
+                    style={styles.deckSkipBtn}
+                    accessibilityLabel="Lagu berikutnya"
+                  >
+                    <SkipForward size={29} color={PALETTE.textPrimary} fill={PALETTE.textPrimary} />
+                  </TactileButton>
+
+                  <TactileButton
+                    onPress={toggleRepeat}
+                    style={styles.deckAuxBtn}
+                    accessibilityLabel={`Mode ulangi: ${repeatMode}`}
+                    accessibilityState={{ selected: repeatMode !== 'off' }}
+                  >
+                    <View style={styles.auxToggleInner}>
+                      {repeatMode === 'track' ? (
+                        <Repeat1 size={22} color={PALETTE.steelAccent} />
+                      ) : (
+                        <Repeat
+                          size={22}
+                          color={repeatMode === 'queue' ? PALETTE.steelAccent : PALETTE.textMuted}
                         />
-                      ))}
-
-                      <View style={{ height: Math.round(lyricsViewportHeight * 0.45) }} />
-                    </ScrollView>
-
-                    <LinearGradient
-                      colors={[PALETTE.base, 'rgba(9, 8, 13, 0.72)', 'transparent']}
-                      style={styles.fullTopVignette}
-                      pointerEvents="none"
-                    />
-
-                    <LinearGradient
-                      colors={['transparent', 'rgba(9, 8, 13, 0.72)', PALETTE.base]}
-                      style={styles.fullBottomVignette}
-                      pointerEvents="none"
-                    />
-                  </>
-                ) : (
-                  <View style={styles.lyricsCenterNotice}>
-                    <Text style={styles.lyricsNoticeTitle}>Lirik Belum Tersedia</Text>
-                    <Text style={styles.lyricsNoticeText}>
-                      Lirik lagu ini belum tersedia di database publik.
+                      )}
+                      {repeatMode !== 'off' && <View style={styles.activeToggleIndicator} />}
+                    </View>
+                  </TactileButton>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.lyricsScreenContainer}>
+                <View style={styles.lyricsMiniHeader}>
+                  <Image
+                    source={{ uri: resolvedNowPlayingArtwork, cache: 'force-cache' }}
+                    style={styles.lyricsMiniArt}
+                    alt={`Sampul ${currentTrack.title}`}
+                  />
+                  <View style={styles.lyricsMiniMeta}>
+                    <Text numberOfLines={1} style={styles.lyricsMiniTitle}>
+                      {currentTrack.title}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.lyricsMiniArtist}>
+                      {currentTrack.artist}
                     </Text>
                   </View>
-                )}
-              </View>
 
-              {/* Compact Bottom Scrubber in Lyrics Mode */}
-              <View style={styles.lyricsFooterScrubber}>
-                <View
-                  onLayout={handleSliderLayout}
-                  {...sliderPanResponder.panHandlers}
-                  style={styles.sliderTouchTargetCompact}
-                >
-                  <View style={styles.trackBackground}>
-                    <View style={[styles.trackFill, { width: `${progressPercent}%` }]} />
-                    <View
-                      style={[
-                        styles.sliderThumb,
-                        isScrubbing && styles.sliderThumbActive,
-                        { left: `${Math.max(0, Math.min(progressPercent - 2, 97))}%` },
-                      ]}
+                  <TouchableOpacity
+                    activeOpacity={0.74}
+                    onPress={toggleLikeCurrentTrack}
+                    accessibilityRole="button"
+                    accessibilityLabel={isLiked ? 'Hapus dari favorit' : 'Simpan ke favorit'}
+                    style={styles.lyricsMiniIconBtn}
+                  >
+                    <Heart
+                      size={20}
+                      color={isLiked ? PALETTE.steelAccent : PALETTE.textSecondary}
+                      fill={isLiked ? PALETTE.steelAccent : 'transparent'}
                     />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    activeOpacity={0.82}
+                    onPress={togglePlayPause}
+                    accessibilityRole="button"
+                    accessibilityLabel={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
+                    style={styles.lyricsMiniPlayBtn}
+                  >
+                    {isPlaying ? (
+                      <Pause size={18} color={PALETTE.accentInk} fill={PALETTE.accentInk} />
+                    ) : (
+                      <Play size={18} color={PALETTE.accentInk} fill={PALETTE.accentInk} style={{ marginLeft: 2 }} />
+                    )}
+                  </TouchableOpacity>
+                </View>
+
+                <View
+                  style={styles.fullLyricsViewport}
+                  onLayout={(e) => {
+                    const h = e.nativeEvent.layout.height;
+                    if (h > 100) setLyricsViewportHeight(h);
+                  }}
+                >
+                  {isLoadingLyrics ? (
+                    <View style={styles.lyricsCenterNotice}>
+                      <ActivityIndicator size="small" color={PALETTE.accent} />
+                      <Text style={styles.lyricsNoticeText}>Memuat lirik lagu...</Text>
+                    </View>
+                  ) : parsedLyrics.length > 0 ? (
+                    <>
+                      <ScrollView
+                        ref={lyricsScrollRef}
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={styles.fullLyricsScrollContent}
+                        onScrollBeginDrag={handleLyricsScrollBegin}
+                        onScrollEndDrag={handleLyricsScrollEnd}
+                        onMomentumScrollEnd={handleLyricsScrollEnd}
+                      >
+                        <View style={{ height: Math.round(lyricsViewportHeight * 0.22) }} />
+
+                        <Text style={styles.lyricsHintText}>
+                          Tekan lama baris lirik untuk buat Card Lirik
+                        </Text>
+
+                        {parsedLyrics.map((line, idx) => (
+                          <AppleMusicLyricLine
+                            key={`${line.id}_${idx}`}
+                            text={line.text}
+                            words={line.words}
+                            isActive={activeLineIndex === idx}
+                            isPast={activeLineIndex >= 0 && idx < activeLineIndex}
+                            isPlaying={isPlaying}
+                            startTime={line.time}
+                            endTime={line.endTime}
+                            currentTime={currentDisplayPos}
+                            distance={activeLineIndex >= 0 ? Math.abs(idx - activeLineIndex) : 2}
+                            isInteractive={line.time >= 0}
+                            onLayoutLine={(y) => {
+                              lineOffsetsRef.current[idx] = y;
+                            }}
+                            onPress={() => handleLyricLinePress(line)}
+                            onLongPress={() => setLongPressedLine({ index: idx, text: line.text })}
+                          />
+                        ))}
+
+                        <View style={{ height: Math.round(lyricsViewportHeight * 0.45) }} />
+                      </ScrollView>
+
+                      <LinearGradient
+                        colors={[PALETTE.base, 'rgba(11, 13, 16, 0.72)', 'transparent']}
+                        style={styles.fullTopVignette}
+                        pointerEvents="none"
+                      />
+
+                      <LinearGradient
+                        colors={['transparent', 'rgba(11, 13, 16, 0.72)', PALETTE.base]}
+                        style={styles.fullBottomVignette}
+                        pointerEvents="none"
+                      />
+                    </>
+                  ) : (
+                    <View style={styles.lyricsCenterNotice}>
+                      <Text style={styles.lyricsNoticeTitle}>Lirik Belum Tersedia</Text>
+                      <Text style={styles.lyricsNoticeText}>
+                        Lirik lagu ini belum tersedia di database publik.
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.lyricsFooterScrubber}>
+                  <View
+                    onLayout={handleSliderLayout}
+                    {...sliderPanResponder.panHandlers}
+                    style={styles.sliderTouchTargetCompact}
+                  >
+                    <View style={styles.trackBackground}>
+                      <View style={[styles.trackFill, { width: `${progressPercent}%` }]} />
+                      <View
+                        style={[
+                          styles.sliderThumb,
+                          isScrubbing && styles.sliderThumbActive,
+                          { left: `${Math.max(0, Math.min(progressPercent - 2, 97))}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.timeRow}>
+                    <Text style={styles.timeText}>{formatTime(currentDisplayPos)}</Text>
+                    <Text style={styles.timeText}>{formatTime(duration)}</Text>
                   </View>
                 </View>
-
-                <View style={styles.timeRow}>
-                  <Text style={styles.timeText}>{formatTime(currentDisplayPos)}</Text>
-                  <Text style={styles.timeText}>{formatTime(duration)}</Text>
-                </View>
               </View>
-            </View>
-          )}
+            )}
           </Animated.View>
         </View>
       </View>
@@ -835,13 +1024,57 @@ export const NowPlayingModal: React.FC = () => {
         />
       )}
 
+      {longPressedLine && (
+        <View style={styles.lyricActionBackdrop}>
+          <TouchableOpacity
+            activeOpacity={1}
+            style={StyleSheet.absoluteFill}
+            onPress={() => setLongPressedLine(null)}
+            accessibilityLabel="Tutup menu lirik"
+          />
+          <View style={styles.lyricActionSheet}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.lyricActionLabel}>Baris lirik dipilih</Text>
+            <Text numberOfLines={3} style={styles.lyricActionQuote}>
+              &quot;{longPressedLine.text}&quot;
+            </Text>
+
+            <TouchableOpacity
+              activeOpacity={0.84}
+              onPress={() => {
+                setInitialCardLineIndex(longPressedLine.index);
+                setLongPressedLine(null);
+                setIsLyricCardVisible(true);
+              }}
+              accessibilityRole="button"
+              style={styles.lyricActionPrimaryBtn}
+            >
+              <Text style={styles.lyricActionPrimaryText}>Buat Card Lirik</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.76}
+              onPress={() => setLongPressedLine(null)}
+              accessibilityRole="button"
+              style={styles.lyricActionCancelBtn}
+            >
+              <Text style={styles.lyricActionCancelText}>Batal</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {currentTrack && (
         <LyricCardModal
           visible={isLyricCardVisible}
           track={currentTrack}
           artworkUrl={resolvedNowPlayingArtwork}
           lyrics={parsedLyrics}
-          onClose={() => setIsLyricCardVisible(false)}
+          initialSelectedIndex={initialCardLineIndex}
+          onClose={() => {
+            setIsLyricCardVisible(false);
+            setInitialCardLineIndex(null);
+          }}
         />
       )}
     </Animated.View>
@@ -877,7 +1110,7 @@ const styles = StyleSheet.create({
     left: 0,
     width: '100%',
     height: '100%',
-    opacity: 0.86,
+    opacity: 0.82,
   },
   container: {
     flex: 1,
@@ -889,59 +1122,119 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: SPACING.md,
     paddingBottom: 10,
     zIndex: 20,
   },
   headerBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.72,
   },
   modeSwitcherPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(20, 18, 26, 0.86)',
-    borderRadius: 20,
+    backgroundColor: 'rgba(20, 24, 29, 0.88)',
+    borderRadius: RADIUS.full,
     padding: 3,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: PALETTE.borderStrong,
   },
   modeTab: {
-    minWidth: 54,
-    minHeight: 34,
-    paddingHorizontal: 11,
-    borderRadius: 17,
+    minWidth: 56,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modeTabActive: {
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.accent,
   },
   modeTabText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: PALETTE.zincSoft,
+    fontSize: 12.5,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textSecondary,
   },
   modeTabTextActive: {
-    color: PALETTE.coralInk,
-    fontWeight: '800',
+    color: PALETTE.accentInk,
+    fontWeight: TYPE_WEIGHT.bold,
   },
-  cardActionTab: {
-    minHeight: 34,
-    paddingHorizontal: 10,
-    borderRadius: 17,
+  lyricsHintText: {
+    fontSize: 12,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textMuted,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  lyricActionBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(9, 12, 16, 0.72)',
+    justifyContent: 'flex-end',
+    zIndex: 9999,
+    elevation: 40,
+  },
+  lyricActionSheet: {
+    backgroundColor: PALETTE.surfaceElevated,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: PALETTE.borderStrong,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 38 : 28,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: PALETTE.borderStrong,
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  lyricActionLabel: {
+    fontSize: 12,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textMuted,
+    marginBottom: 6,
+  },
+  lyricActionQuote: {
+    fontSize: 17,
+    lineHeight: 24,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textPrimary,
+    marginBottom: 18,
+  },
+  lyricActionPrimaryBtn: {
+    minHeight: 48,
+    borderRadius: RADIUS.md,
+    backgroundColor: PALETTE.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
-    marginLeft: 2,
+    marginBottom: 10,
   },
-  cardActionTabText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: PALETTE.coralAccent,
+  lyricActionPrimaryText: {
+    fontSize: 15,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.accentInk,
+  },
+  lyricActionCancelBtn: {
+    minHeight: 46,
+    borderRadius: RADIUS.md,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lyricActionCancelText: {
+    fontSize: 14.5,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textSecondary,
   },
   playerBody: {
     flex: 1,
@@ -950,7 +1243,7 @@ const styles = StyleSheet.create({
     paddingBottom: Platform.OS === 'ios' ? 38 : 30,
   },
   artworkContainer: {
-    marginTop: 8,
+    marginTop: SPACING.sm,
     marginBottom: 10,
     alignItems: 'center',
   },
@@ -959,9 +1252,9 @@ const styles = StyleSheet.create({
     height: ARTWORK_SIZE,
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: PALETTE.borderStrong,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.55,
@@ -977,7 +1270,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
-    paddingHorizontal: 24,
+    paddingHorizontal: SPACING.xxl,
     marginBottom: 6,
   },
   titleWrapper: {
@@ -987,30 +1280,30 @@ const styles = StyleSheet.create({
   },
   trackTitle: {
     fontSize: 22,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.4,
   },
   artistPressable: {
-    minHeight: 28,
+    minHeight: 32,
     justifyContent: 'center',
   },
   trackArtist: {
     fontSize: 15,
-    color: PALETTE.coralAccent,
+    color: PALETTE.steelAccent,
     marginTop: 2,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
   },
   likeHeartBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   progressSection: {
     width: '100%',
-    paddingHorizontal: 24,
-    marginBottom: 4,
+    paddingHorizontal: SPACING.xxl,
+    marginBottom: SPACING.xs,
   },
   sliderTouchTarget: {
     paddingVertical: 14,
@@ -1020,7 +1313,7 @@ const styles = StyleSheet.create({
   },
   trackBackground: {
     height: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    backgroundColor: 'rgba(231, 235, 237, 0.18)',
     borderRadius: 3,
     position: 'relative',
     overflow: 'visible',
@@ -1028,7 +1321,7 @@ const styles = StyleSheet.create({
   trackFill: {
     height: '100%',
     borderRadius: 3,
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.steelAccent,
   },
   sliderThumb: {
     position: 'absolute',
@@ -1036,20 +1329,20 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: PALETTE.textPrimary,
   },
   sliderThumbActive: {
-    transform: [{ scale: 1.4 }],
-    backgroundColor: PALETTE.coralAccent,
+    transform: [{ scale: 1.35 }],
+    backgroundColor: PALETTE.accent,
   },
   timeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 4,
+    marginTop: SPACING.xs,
   },
   timeText: {
     fontSize: 12,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   controlsDeck: {
@@ -1057,14 +1350,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
-    paddingHorizontal: 24,
+    paddingHorizontal: SPACING.xxl,
     marginBottom: 10,
   },
   deckAuxBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  auxToggleInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeToggleIndicator: {
+    width: 16,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: PALETTE.steelAccent,
+    marginTop: 4,
   },
   deckSkipBtn: {
     width: 48,
@@ -1076,7 +1380,6 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: PALETTE.coralAccent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1087,48 +1390,48 @@ const styles = StyleSheet.create({
   lyricsMiniHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 4,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: PALETTE.hairlineBorder,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
   lyricsMiniArt: {
     width: 44,
     height: 44,
     borderRadius: 10,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
   },
   lyricsMiniMeta: {
     flex: 1,
-    marginLeft: 12,
-    marginRight: 8,
+    marginLeft: SPACING.md,
+    marginRight: SPACING.sm,
   },
   lyricsMiniTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   lyricsMiniArtist: {
     fontSize: 12.5,
-    fontWeight: '600',
-    color: PALETTE.coralAccent,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
     marginTop: 2,
   },
   lyricsMiniIconBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   lyricsMiniPlayBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: PALETTE.coralAccent,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: PALETTE.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 4,
+    marginLeft: SPACING.xs,
   },
   fullLyricsViewport: {
     flex: 1,
@@ -1154,11 +1457,11 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   lyricsFooterScrubber: {
-    paddingHorizontal: 24,
+    paddingHorizontal: SPACING.xxl,
     paddingTop: 6,
     paddingBottom: Platform.OS === 'ios' ? 28 : 22,
-    borderTopWidth: 1,
-    borderTopColor: PALETTE.hairlineBorder,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: PALETTE.border,
     backgroundColor: PALETTE.base,
   },
   lyricsCenterNotice: {
@@ -1169,13 +1472,13 @@ const styles = StyleSheet.create({
   },
   lyricsNoticeTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   lyricsNoticeText: {
     fontSize: 13.5,
-    color: PALETTE.zincSoft,
-    marginTop: 8,
+    color: PALETTE.textSecondary,
+    marginTop: SPACING.sm,
     textAlign: 'center',
   },
 });

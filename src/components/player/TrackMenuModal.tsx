@@ -4,14 +4,15 @@ import {
   Text,
   Modal,
   StyleSheet,
-  TouchableOpacity,
   Pressable,
-  ScrollView,
+  TouchableOpacity,
+  FlatList,
   TextInput,
   Alert,
   Platform,
   Animated,
   Easing,
+  KeyboardAvoidingView,
 } from 'react-native';
 import Image from '../common/ArtworkImage';
 import {
@@ -28,7 +29,7 @@ import {
 } from 'lucide-react-native';
 import { Track, Playlist } from '../../types/music';
 import { DatabaseService } from '../../services/storage/database';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProfileStore } from '../../store/useProfileStore';
 
@@ -145,10 +146,10 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
       const currentCount = await DatabaseService.getProfileSongsCount();
       if (currentCount >= 10) {
         Alert.alert(
-          'Profil Penuh (Maksimal 10 Lagu)',
-          'Profil sudah mencapai batas maksimal 10 lagu. Hapus salah satu lagu dari profil terlebih dahulu sebelum menambahkan lagu baru.'
+          'Batas Lagu Profil',
+          'Profil sudah mencapai batas 10 lagu. Hapus salah satu lagu dari profil terlebih dahulu.'
         );
-        setStatusMessage('Profil penuh! Maksimal 10 lagu.');
+        setStatusMessage('Batas 10 lagu profil tercapai.');
         return;
       }
 
@@ -157,10 +158,10 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
 
       if (!result.success) {
         Alert.alert(
-          'Profil Penuh',
+          'Batas Lagu Profil',
           result.message || 'Maksimal 10 lagu yang dapat ditampilkan di profil.'
         );
-        setStatusMessage(result.message || 'Profil penuh! Maksimal 10 lagu.');
+        setStatusMessage(result.message || 'Batas 10 lagu profil tercapai.');
         setIsActionPending(false);
         return;
       }
@@ -215,12 +216,16 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
 
   const isErrorStatus =
     Boolean(statusMessage) &&
-    (statusMessage!.includes('penuh') ||
+    (statusMessage!.includes('Batas') ||
+      statusMessage!.includes('penuh') ||
       statusMessage!.includes('Gagal') ||
       statusMessage!.includes('sudah ada'));
 
   const modalBody = (
-    <View style={styles.sheetOverlayWrap}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.sheetOverlayWrap}
+    >
       <Animated.View style={[styles.backdrop, { opacity: backdropAnim }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       </Animated.View>
@@ -230,12 +235,10 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
           { transform: [{ translateY: sheetSlideAnim }] },
         ]}
       >
-        {/* Top Grab Handle */}
         <View style={styles.handlePillWrap}>
           <View style={styles.handlePill} />
         </View>
 
-        {/* Track Header */}
         <View style={styles.trackHeader}>
           <Image
             source={{
@@ -245,6 +248,7 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
               cache: 'force-cache',
             }}
             style={styles.trackImage}
+            alt={`Sampul ${track.title}`}
           />
           <View style={styles.trackText}>
             <Text numberOfLines={1} style={styles.trackTitle}>
@@ -256,17 +260,16 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
             </Text>
           </View>
           <TouchableOpacity
+            activeOpacity={0.72}
             onPress={onClose}
-            activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel="Tutup menu lagu"
             style={styles.closeBtn}
           >
-            <X size={20} color={PALETTE.zincSoft} />
+            <X size={20} color={PALETTE.textSecondary} />
           </TouchableOpacity>
         </View>
 
-        {/* Status Feedback Banner */}
         {statusMessage && (
           <View
             style={[
@@ -275,9 +278,9 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
             ]}
           >
             {isErrorStatus ? (
-              <AlertCircle size={16} color="#FCA5A5" />
+              <AlertCircle size={16} color={PALETTE.destructive} />
             ) : (
-              <Check size={16} color={PALETTE.coralAccent} />
+              <Check size={16} color={PALETTE.steelAccent} />
             )}
             <Text
               style={[
@@ -292,87 +295,58 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
 
         {!showPlaylistPicker ? (
           <View style={styles.menuOptions}>
-            {/* Option 1: Save to Playlist */}
             <TouchableOpacity
-              activeOpacity={0.78}
+              activeOpacity={0.74}
               style={styles.menuItem}
               onPress={handleOpenPlaylistPicker}
               accessibilityRole="button"
             >
-              <View style={styles.iconBox}>
-                <ListMusic size={21} color={PALETTE.coralAccent} />
-              </View>
-              <View style={styles.menuItemTextCol}>
-                <Text style={styles.menuItemTitle}>Tambahkan ke Playlist</Text>
-                <Text style={styles.menuItemSubtitle}>
-                  Simpan lagu ke salah satu playlist buatanmu
-                </Text>
-              </View>
-              <ChevronRight size={18} color={PALETTE.zincMuted} />
+              <ListMusic size={20} color={PALETTE.textPrimary} />
+              <Text style={styles.menuItemTitle}>Tambahkan ke Playlist</Text>
+              <ChevronRight size={18} color={PALETTE.textMuted} />
             </TouchableOpacity>
 
-            {/* Option 2: Favorite / Sukai */}
             <TouchableOpacity
-              activeOpacity={0.78}
+              activeOpacity={0.74}
               style={styles.menuItem}
               onPress={handleToggleLike}
               accessibilityRole="button"
             >
-              <View style={[styles.iconBox, isLiked && styles.iconBoxCoralFilled]}>
-                <Heart
-                  size={21}
-                  color={isLiked ? PALETTE.coralInk : PALETTE.coralAccent}
-                  fill={isLiked ? PALETTE.coralInk : 'transparent'}
-                />
-              </View>
-              <View style={styles.menuItemTextCol}>
-                <Text style={styles.menuItemTitle}>
-                  {isLiked ? 'Hapus dari Lagu Favorit' : 'Sukai Lagu'}
-                </Text>
-                <Text style={styles.menuItemSubtitle}>
-                  {isLiked
-                    ? 'Lagu tersimpan di koleksi favoritmu'
-                    : 'Simpan ke daftar lagu favoritmu'}
-                </Text>
-              </View>
+              <Heart
+                size={20}
+                color={isLiked ? PALETTE.steelAccent : PALETTE.textPrimary}
+                fill={isLiked ? PALETTE.steelAccent : 'transparent'}
+              />
+              <Text style={styles.menuItemTitle}>
+                {isLiked ? 'Hapus dari Lagu Favorit' : 'Sukai Lagu'}
+              </Text>
             </TouchableOpacity>
 
-            {/* Option 3: Tampilkan di Profil */}
             <TouchableOpacity
-              activeOpacity={0.78}
-              style={styles.menuItem}
+              activeOpacity={0.74}
+              style={[styles.menuItem, styles.menuItemLast]}
               onPress={handleToggleProfileSong}
               accessibilityRole="button"
             >
-              <View style={[styles.iconBox, isInProfile && styles.iconBoxCoralFilled]}>
-                <UserCheck
-                  size={21}
-                  color={isInProfile ? PALETTE.coralInk : PALETTE.coralAccent}
-                />
-              </View>
-              <View style={styles.menuItemTextCol}>
-                <Text style={styles.menuItemTitle}>
-                  {isInProfile ? 'Hapus dari Profil' : 'Tampilkan di Profil'}
-                </Text>
-                <Text style={styles.menuItemSubtitle}>
-                  {isInProfile
-                    ? 'Sedang dipajang di halaman profilmu'
-                    : 'Pajang lagu pilihan ini di halaman profilmu'}
-                </Text>
-              </View>
+              <UserCheck
+                size={20}
+                color={isInProfile ? PALETTE.steelAccent : PALETTE.textPrimary}
+              />
+              <Text style={styles.menuItemTitle}>
+                {isInProfile ? 'Hapus dari Profil' : 'Tampilkan di Profil'}
+              </Text>
             </TouchableOpacity>
           </View>
         ) : (
-          /* Playlist Picker View */
           <View style={styles.playlistSection}>
             <View style={styles.playlistSectionHeader}>
               <TouchableOpacity
+                activeOpacity={0.74}
                 onPress={() => {
                   setShowPlaylistPicker(false);
                   setShowCreateInput(false);
                 }}
                 style={styles.pickerBackBtn}
-                activeOpacity={0.7}
                 accessibilityRole="button"
               >
                 <ChevronLeft size={20} color={PALETTE.textPrimary} />
@@ -380,12 +354,12 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
               </TouchableOpacity>
 
               <TouchableOpacity
+                activeOpacity={0.8}
                 onPress={() => setShowCreateInput(!showCreateInput)}
                 style={styles.newPlaylistBtn}
-                activeOpacity={0.78}
                 accessibilityRole="button"
               >
-                <FolderPlus size={15} color={PALETTE.coralInk} />
+                <FolderPlus size={15} color={PALETTE.accentInk} />
                 <Text style={styles.newPlaylistBtnText}>Buat Baru</Text>
               </TouchableOpacity>
             </View>
@@ -396,58 +370,63 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
                   value={newPlaylistName}
                   onChangeText={setNewPlaylistName}
                   placeholder="Nama playlist baru..."
-                  placeholderTextColor={PALETTE.zincMuted}
+                  placeholderTextColor={PALETTE.textMuted}
                   style={styles.createInput}
                   autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={handleCreateNewPlaylist}
                 />
                 <TouchableOpacity
+                  activeOpacity={0.8}
                   onPress={handleCreateNewPlaylist}
                   style={styles.createSaveBtn}
-                  activeOpacity={0.8}
                 >
                   <Text style={styles.createSaveBtnText}>Simpan</Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            <ScrollView style={styles.playlistScroll} showsVerticalScrollIndicator={false}>
-              {playlists.length === 0 && !showCreateInput ? (
-                <View style={styles.emptyPlaylist}>
-                  <Text style={styles.emptyText}>Belum ada playlist.</Text>
-                  <TouchableOpacity
-                    onPress={() => setShowCreateInput(true)}
-                    style={styles.createFirstBtn}
-                    activeOpacity={0.78}
-                  >
-                    <Text style={styles.createFirstText}>Buat Playlist Pertama</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                playlists.map((pl) => (
-                  <TouchableOpacity
-                    key={pl.id}
-                    style={styles.playlistItem}
-                    activeOpacity={0.75}
-                    onPress={() => handleAddToPlaylist(pl.id, pl.name)}
-                  >
-                    <View style={styles.playlistIcon}>
-                      <ListMusic size={18} color={PALETTE.coralAccent} />
-                    </View>
-                    <View style={styles.playlistTextWrapper}>
-                      <Text style={styles.playlistName}>{pl.name}</Text>
-                      <Text style={styles.playlistCount}>
-                        {pl.trackCount || 0} lagu
-                      </Text>
-                    </View>
-                    <Plus size={18} color={PALETTE.zincSoft} />
-                  </TouchableOpacity>
-                ))
+            <FlatList
+              data={playlists}
+              keyExtractor={(pl) => pl.id}
+              style={styles.playlistScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                !showCreateInput ? (
+                  <View style={styles.emptyPlaylist}>
+                    <Text style={styles.emptyText}>Belum ada playlist.</Text>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => setShowCreateInput(true)}
+                      style={styles.createFirstBtn}
+                    >
+                      <Text style={styles.createFirstText}>Buat Playlist Pertama</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : undefined
+              }
+              renderItem={({ item: pl }) => (
+                <TouchableOpacity
+                  activeOpacity={0.74}
+                  style={styles.playlistItem}
+                  onPress={() => handleAddToPlaylist(pl.id, pl.name)}
+                >
+                  <ListMusic size={20} color={PALETTE.textSecondary} />
+                  <View style={styles.playlistTextWrapper}>
+                    <Text style={styles.playlistName}>{pl.name}</Text>
+                    <Text style={styles.playlistCount}>
+                      {pl.trackCount || 0} lagu
+                    </Text>
+                  </View>
+                  <Plus size={18} color={PALETTE.textSecondary} />
+                </TouchableOpacity>
               )}
-            </ScrollView>
+            />
           </View>
         )}
       </Animated.View>
-    </View>
+    </KeyboardAvoidingView>
   );
 
   if (asOverlay) {
@@ -484,60 +463,59 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(5, 4, 8, 0.78)',
+    backgroundColor: 'rgba(5, 7, 10, 0.78)',
   },
   sheetContainer: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
     paddingTop: 10,
-    paddingHorizontal: 20,
+    paddingHorizontal: SPACING.xl,
     paddingBottom: Platform.OS === 'ios' ? 36 : 28,
     borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.borderStrong,
     maxHeight: '78%',
     zIndex: 2,
     elevation: 26,
   },
   handlePillWrap: {
     alignItems: 'center',
-    paddingBottom: 12,
+    paddingBottom: SPACING.md,
   },
   handlePill: {
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: PALETTE.borderStrong,
   },
   trackHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: PALETTE.hairlineBorder,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
   trackImage: {
-    width: 52,
-    height: 52,
-    borderRadius: 12,
-    backgroundColor: '#1E1B26',
+    width: 48,
+    height: 48,
+    borderRadius: RADIUS.sm,
+    backgroundColor: PALETTE.surfaceContainerHigh,
   },
   trackText: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 14,
-    marginRight: 8,
+    marginRight: SPACING.sm,
   },
   trackTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.2,
   },
   trackArtist: {
     fontSize: 13,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     marginTop: 3,
   },
   closeBtn: {
@@ -549,79 +527,60 @@ const styles = StyleSheet.create({
   statusToast: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(251, 103, 57, 0.16)',
+    backgroundColor: PALETTE.steelSoft,
     borderWidth: 1,
-    borderColor: 'rgba(251, 103, 57, 0.4)',
+    borderColor: PALETTE.borderStrong,
     paddingVertical: 10,
     paddingHorizontal: 14,
-    borderRadius: 12,
-    marginTop: 12,
-    gap: 8,
+    borderRadius: RADIUS.md,
+    marginTop: SPACING.md,
+    gap: SPACING.sm,
   },
   statusToastError: {
-    backgroundColor: 'rgba(239, 68, 68, 0.18)',
-    borderColor: 'rgba(239, 68, 68, 0.45)',
+    backgroundColor: PALETTE.destructiveBg,
+    borderColor: PALETTE.destructiveBorder,
   },
   statusText: {
     color: PALETTE.textPrimary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: TYPE_WEIGHT.semibold,
     flex: 1,
   },
   statusTextError: {
-    color: '#FCA5A5',
+    color: PALETTE.destructive,
   },
   menuOptions: {
-    paddingTop: 14,
-    paddingBottom: 6,
-    gap: 10,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.xs,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 62,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    backgroundColor: '#1E1B26',
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    minHeight: 56,
+    paddingVertical: 14,
+    paddingHorizontal: SPACING.xs,
+    gap: SPACING.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
-  iconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: 'rgba(251, 103, 57, 0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  iconBoxCoralFilled: {
-    backgroundColor: PALETTE.coralAccent,
-  },
-  menuItemTextCol: {
-    flex: 1,
-    marginRight: 8,
+  menuItemLast: {
+    borderBottomWidth: 0,
   },
   menuItemTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    flex: 1,
+    fontSize: 15.5,
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
-  },
-  menuItemSubtitle: {
-    fontSize: 12.5,
-    color: PALETTE.zincSoft,
-    marginTop: 2,
   },
   playlistSection: {
     paddingTop: 14,
-    maxHeight: 320,
+    maxHeight: 340,
   },
   playlistSectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: SPACING.md,
   },
   pickerBackBtn: {
     flexDirection: 'row',
@@ -631,106 +590,100 @@ const styles = StyleSheet.create({
   },
   playlistSectionTitle: {
     fontSize: 15.5,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   newPlaylistBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 36,
+    minHeight: 38,
     gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    backgroundColor: PALETTE.coralAccent,
-    borderRadius: 18,
+    paddingHorizontal: 14,
+    backgroundColor: PALETTE.accent,
+    borderRadius: RADIUS.full,
   },
   newPlaylistBtnText: {
     fontSize: 12.5,
-    fontWeight: '800',
-    color: PALETTE.coralInk,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.accentInk,
   },
   createRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
   },
   createInput: {
     flex: 1,
-    height: 44,
-    backgroundColor: '#1E1B26',
-    borderRadius: 12,
+    height: 46,
+    backgroundColor: PALETTE.surfaceRecessed,
+    borderRadius: RADIUS.md,
     paddingHorizontal: 14,
     color: PALETTE.textPrimary,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.borderStrong,
   },
   createSaveBtn: {
-    backgroundColor: PALETTE.coralAccent,
-    borderRadius: 12,
+    backgroundColor: PALETTE.accent,
+    borderRadius: RADIUS.md,
     paddingHorizontal: 18,
-    minHeight: 44,
+    minHeight: 46,
     justifyContent: 'center',
     alignItems: 'center',
   },
   createSaveBtnText: {
-    color: PALETTE.coralInk,
-    fontWeight: '800',
+    color: PALETTE.accentInk,
+    fontWeight: TYPE_WEIGHT.bold,
     fontSize: 13.5,
   },
   playlistScroll: {
     maxHeight: 220,
   },
   emptyPlaylist: {
-    paddingVertical: 24,
+    paddingVertical: SPACING.xxl,
     alignItems: 'center',
   },
   emptyText: {
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     fontSize: 13.5,
   },
   createFirstBtn: {
-    marginTop: 12,
+    marginTop: SPACING.md,
     paddingVertical: 10,
-    paddingHorizontal: 16,
-    backgroundColor: PALETTE.coralAccent,
-    borderRadius: 20,
+    paddingHorizontal: SPACING.lg,
+    backgroundColor: PALETTE.accent,
+    borderRadius: RADIUS.full,
     minHeight: 44,
     justifyContent: 'center',
   },
   createFirstText: {
-    color: PALETTE.coralInk,
+    color: PALETTE.accentInk,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
   },
   playlistItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 56,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: PALETTE.hairlineBorder,
-  },
-  playlistIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: 'rgba(251, 103, 57, 0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
+    minHeight: 54,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.xs,
+    gap: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
   playlistTextWrapper: {
     flex: 1,
+    minWidth: 0,
   },
   playlistName: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
   },
   playlistCount: {
     fontSize: 12,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textMuted,
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
 });

@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#000000",
+    "backgroundColor": "#090C10",
     "splash": {
       "resizeMode": "contain",
       "backgroundColor": "#000000"
@@ -16,23 +16,30 @@
     ],
     "ios": {
       "supportsTablet": false,
+      "bundleIdentifier": "com.vemodra.music",
+      "backgroundColor": "#090C10",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio"
-        ]
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSPhotoLibraryUsageDescription": "Vemodra membutuhkan akses galeri untuk memilih foto profil, banner, dan sampul playlist.",
+        "NSPhotoLibraryAddUsageDescription": "Vemodra membutuhkan izin menyimpan Card Lirik ke galeri foto Anda."
       }
     },
     "androidNavigationBar": {
       "barStyle": "light-content",
-      "backgroundColor": "#000000"
+      "backgroundColor": "#090C10"
     },
     "android": {
       "allowBackup": true,
       "usesCleartextTraffic": true,
-      "backgroundColor": "#000000",
+      "backgroundColor": "#090C10",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#09080D"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#131820"
       },
       "package": "com.vemodra.music",
       "permissions": [

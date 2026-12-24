@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Dimensions,
   Animated,
   PanResponder,
   Easing,
@@ -11,11 +10,10 @@ import {
 } from 'react-native';
 import Image from '../common/ArtworkImage';
 import { Play, Pause, SkipForward, Music, X } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { usePlayerStore, usePlaybackPosition } from '../../store/usePlayerStore';
-import { PALETTE } from '../../theme/colors';
+import { GRADIENTS, PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { TactileButton } from '../common/TactileButton';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 interface FloatingMiniPlayerProps {
   bottomOffset?: number;
@@ -33,8 +31,6 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     openNowPlaying,
     dismissPlayer,
   } = usePlayerStore();
-  // Subscribe to the high-frequency progress stream directly so the thin
-  // progress line keeps ticking while the full-screen modal is closed.
   const { position, duration } = usePlaybackPosition();
 
   const panY = useRef(new Animated.Value(60)).current;
@@ -43,7 +39,6 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   const isDismissingRef = useRef(false);
   const prevTrackIdRef = useRef<string | null>(null);
 
-  // Silky smooth entrance animation when a song starts playing
   useEffect(() => {
     if (currentTrack) {
       if (prevTrackIdRef.current === null) {
@@ -83,12 +78,10 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     }
   }, [currentTrack?.id]);
 
-  // Silky smooth dismissal animation: stops audio instantly, slides down, fades out, and stays hidden!
   const animateAndDismiss = useCallback(() => {
     if (isDismissingRef.current) return;
     isDismissingRef.current = true;
 
-    // Immediately stop audio engine for zero delay
     dismissPlayer().catch(() => {});
 
     Animated.parallel([
@@ -105,7 +98,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
         useNativeDriver: true,
       }),
       Animated.timing(scaleAnim, {
-        toValue: 0.90,
+        toValue: 0.92,
         duration: 180,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
@@ -113,13 +106,11 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     ]).start();
   }, [panY, opacityAnim, scaleAnim, dismissPlayer]);
 
-  // Swipe down gesture to smoothly dismiss the mini player
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gestureState) => {
         if (isDismissingRef.current) return false;
-        // Only trigger on intentional vertical swipe down (ignoring horizontal touches)
         return gestureState.dy > 10 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.5;
       },
       onPanResponderGrant: () => {
@@ -141,7 +132,6 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
         if (gestureState.dy > 35 || gestureState.vy > 0.45) {
           animateAndDismiss();
         } else {
-          // Smooth spring back to resting state
           Animated.parallel([
             Animated.spring(panY, {
               toValue: 0,
@@ -167,6 +157,10 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   ).current;
 
   const [imageFailed, setImageFailed] = React.useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [currentTrack?.id, currentTrack?.artwork]);
 
   const resolvedMiniArtwork = React.useMemo(() => {
     if (!imageFailed && currentTrack?.artwork && !currentTrack.artwork.includes('photo-1511671782779-c97d3d27a1d4')) {
@@ -197,9 +191,12 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
       ]}
       {...panResponder.panHandlers}
     >
-      {/* Top thin progress line */}
+      {/* Top thin brushed-steel progress line */}
       <View style={styles.progressBarBackground}>
-        <View
+        <LinearGradient
+          colors={GRADIENTS.steelProgress.colors as any}
+          start={GRADIENTS.steelProgress.start}
+          end={GRADIENTS.steelProgress.end}
           style={[
             styles.progressBarFill,
             { width: `${progressPercent}%` },
@@ -214,6 +211,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
           }
         }}
         style={styles.contentWrapper}
+        accessibilityLabel={`Buka pemutar ${currentTrack.title} oleh ${currentTrack.artist}`}
       >
         <View style={styles.innerRow}>
           <View style={styles.artworkContainer}>
@@ -221,11 +219,12 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
               <Image
                 source={{ uri: resolvedMiniArtwork, cache: 'force-cache' }}
                 style={styles.artwork}
+                alt={`Sampul ${currentTrack.title}`}
                 onError={() => setImageFailed(true)}
               />
             ) : (
               <View style={styles.placeholderArtwork}>
-                <Music size={18} color={PALETTE.coralAccent} />
+                <Music size={18} color={PALETTE.accent} />
               </View>
             )}
           </View>
@@ -243,32 +242,34 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
             <TactileButton
               onPress={togglePlayPause}
               style={styles.playBtn}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               accessibilityLabel={isPlaying ? 'Jeda lagu' : 'Putar lagu'}
             >
               {isLoadingTrack && !isPlaying ? (
-                <ActivityIndicator size="small" color={PALETTE.coralInk} />
+                <ActivityIndicator size="small" color={PALETTE.accentInk} />
               ) : isPlaying ? (
-                <Pause size={18} color={PALETTE.coralInk} fill={PALETTE.coralInk} />
+                <Pause size={16} color={PALETTE.accentInk} fill={PALETTE.accentInk} />
               ) : (
-                <Play size={18} color={PALETTE.coralInk} fill={PALETTE.coralInk} style={{ marginLeft: 2 }} />
+                <Play size={16} color={PALETTE.accentInk} fill={PALETTE.accentInk} style={{ marginLeft: 1.5 }} />
               )}
             </TactileButton>
 
             <TactileButton
               onPress={skipNext}
               style={styles.iconBtn}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               accessibilityLabel="Lagu berikutnya"
             >
-              <SkipForward size={20} color={PALETTE.textPrimary} />
+              <SkipForward size={19} color={PALETTE.textPrimary} />
             </TactileButton>
 
             <TactileButton
               onPress={animateAndDismiss}
               style={styles.closeBtn}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               accessibilityLabel="Tutup pemutar mini"
             >
-              <X size={18} color={PALETTE.zincMuted} />
+              <X size={17} color={PALETTE.textMuted} />
             </TactileButton>
           </View>
         </View>
@@ -280,14 +281,14 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 16,
+    left: SPACING.md,
+    right: SPACING.md,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderRadius: RADIUS.lg,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    shadowColor: '#000',
+    borderColor: PALETTE.borderStrong,
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.45,
     shadowRadius: 12,
@@ -295,16 +296,15 @@ const styles = StyleSheet.create({
   },
   progressBarBackground: {
     height: 2.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: PALETTE.steelSoft,
     width: '100%',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: PALETTE.coralAccent,
   },
   contentWrapper: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.md,
   },
   innerRow: {
     flexDirection: 'row',
@@ -313,9 +313,9 @@ const styles = StyleSheet.create({
   artworkContainer: {
     width: 44,
     height: 44,
-    borderRadius: 10,
+    borderRadius: RADIUS.sm,
     overflow: 'hidden',
-    backgroundColor: '#1E1B28',
+    backgroundColor: PALETTE.surfaceContainerHigh,
   },
   artwork: {
     width: '100%',
@@ -329,17 +329,18 @@ const styles = StyleSheet.create({
   },
   textContainer: {
     flex: 1,
-    marginLeft: 12,
-    marginRight: 8,
+    minWidth: 0,
+    marginLeft: SPACING.md,
+    marginRight: SPACING.sm,
   },
   title: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   artist: {
     fontSize: 12,
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     marginTop: 2,
   },
   actionsContainer: {
@@ -348,22 +349,22 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   playBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: PALETTE.coralAccent,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: PALETTE.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconBtn: {
-    width: 40,
-    height: 44,
+    width: 36,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeBtn: {
-    width: 40,
-    height: 44,
+    width: 34,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

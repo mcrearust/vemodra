@@ -48,6 +48,7 @@ export const StorageKeys = {
   LANGUAGE: 'app_language',
   LAST_PLAYED_TRACK: 'last_played_track',
   LAST_PLAYED_POSITION: 'last_played_position',
+  SEARCH_HISTORY: 'search_history',
   REPEAT_MODE: 'repeat_mode',
   SHUFFLE_MODE: 'shuffle_mode',
   VOLUME: 'player_volume',

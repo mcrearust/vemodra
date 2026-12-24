@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Image from '../common/ArtworkImage';
 import { Music, MoreVertical } from 'lucide-react-native';
 import { Track } from '../../types/music';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { PlayerManager } from '../../services/audio/playerManager';
 
 interface EditorialTrackRowProps {
@@ -23,7 +23,7 @@ const formatDuration = (seconds: number) => {
 };
 
 /**
- * Numbered chart-style track row (02 to 10) for Beranda.
+ * Numbered track row inside the Forged Studio Machined Chart Deck (02-10).
  */
 export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
   rank,
@@ -60,11 +60,10 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
         isActive && styles.rowActive,
       ]}
     >
-      {/* Left accent bar marks real active playback state */}
       {isActive && <View style={styles.activeLeftEdge} />}
 
       <TouchableOpacity
-        activeOpacity={0.75}
+        activeOpacity={0.74}
         onPressIn={() => PlayerManager.prewarmTrack(track)}
         onPress={onPress}
         accessibilityRole="button"
@@ -80,11 +79,12 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
             <Image
               source={{ uri: resolvedArtwork, cache: 'force-cache' }}
               style={styles.artworkImage}
+              alt={`Sampul ${track.title}`}
               onError={() => setImageFailed(true)}
             />
           ) : (
             <View style={styles.placeholderArtwork}>
-              <Music size={18} color={PALETTE.zincMuted} />
+              <Music size={18} color={PALETTE.textMuted} />
             </View>
           )}
         </View>
@@ -96,11 +96,11 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
           <View style={styles.subtitleRow}>
             {isActive && (
               <Text style={styles.stateLabel}>
-                {isPlaying ? 'Diputar' : 'Dijeda'} ·
+                {isPlaying ? 'Diputar' : 'Dijeda'}
               </Text>
             )}
             <Text numberOfLines={1} style={styles.artistText}>
-              {track.artist}
+              {isActive ? `· ${track.artist}` : track.artist}
             </Text>
           </View>
         </View>
@@ -109,13 +109,14 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
       </TouchableOpacity>
 
       <TouchableOpacity
-        activeOpacity={0.65}
+        activeOpacity={0.68}
         onPress={() => onMorePress(track)}
+        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         accessibilityRole="button"
         accessibilityLabel={`Menu opsi untuk ${track.title}`}
         style={styles.moreButton}
       >
-        <MoreVertical size={18} color={PALETTE.zincMuted} />
+        <MoreVertical size={17} color={PALETTE.textMuted} />
       </TouchableOpacity>
     </View>
   );
@@ -126,17 +127,17 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 68,
-    paddingLeft: 18,
-    paddingRight: 8,
-    paddingVertical: 10,
+    minHeight: 66,
+    paddingLeft: 14,
+    paddingRight: SPACING.xs,
+    paddingVertical: SPACING.sm,
   },
   rowDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.hairlineBorder,
+    borderBottomColor: PALETTE.border,
   },
   rowActive: {
-    backgroundColor: 'rgba(251, 103, 57, 0.08)',
+    backgroundColor: PALETTE.steelSubtle,
   },
   activeLeftEdge: {
     position: 'absolute',
@@ -146,32 +147,33 @@ const styles = StyleSheet.create({
     width: 3,
     borderTopRightRadius: 2,
     borderBottomRightRadius: 2,
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.steelAccent,
   },
   mainTouch: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 48,
   },
   rankText: {
-    width: 26,
-    fontSize: 13,
-    fontWeight: '700',
-    color: PALETTE.zincMuted,
+    width: 24,
+    fontSize: 12.5,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textMuted,
     fontVariant: ['tabular-nums'],
   },
   rankTextActive: {
-    color: PALETTE.coralAccent,
-    fontWeight: '800',
+    color: PALETTE.steelAccent,
+    fontWeight: TYPE_WEIGHT.bold,
   },
   artworkBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 8,
+    width: 46,
+    height: 46,
+    borderRadius: RADIUS.sm,
     overflow: 'hidden',
-    backgroundColor: PALETTE.editorialSurface,
-    marginLeft: 4,
+    backgroundColor: PALETTE.surfaceElevated,
+    marginLeft: SPACING.xs,
   },
   artworkImage: {
     width: '100%',
@@ -182,22 +184,23 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   infoColumn: {
     flex: 1,
-    marginLeft: 12,
-    marginRight: 8,
+    minWidth: 0,
+    marginLeft: SPACING.md,
+    marginRight: SPACING.sm,
   },
   titleText: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.2,
   },
   titleTextActive: {
-    color: PALETTE.coralAccent,
-    fontWeight: '700',
+    color: PALETTE.steelAccent,
+    fontWeight: TYPE_WEIGHT.bold,
   },
   subtitleRow: {
     flexDirection: 'row',
@@ -206,26 +209,25 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   stateLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: PALETTE.coralAccent,
+    fontSize: 11.5,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.steelAccent,
   },
   artistText: {
     flex: 1,
-    fontSize: 13,
-    color: PALETTE.zincMuted,
+    fontSize: 12.5,
+    color: PALETTE.textMuted,
   },
   durationText: {
-    fontSize: 12,
-    color: PALETTE.zincMuted,
+    fontSize: 11.5,
+    color: PALETTE.textMuted,
     fontVariant: ['tabular-nums'],
-    marginRight: 4,
+    marginRight: 2,
   },
   moreButton: {
-    width: 44,
+    width: 40,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
   },
 });

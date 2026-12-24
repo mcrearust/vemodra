@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer, DarkTheme } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeScreen } from '../screens/HomeScreen';
 import { SearchScreen } from '../screens/SearchScreen';
 import { LibraryScreen } from '../screens/LibraryScreen';
@@ -19,16 +20,17 @@ const customDarkTheme = {
   dark: true,
   colors: {
     ...DarkTheme.colors,
-    background: '#09080D',
-    card: '#09080D',
-    border: 'transparent',
-    text: '#F8FAFC',
-    primary: PALETTE.coralAccent,
+    background: PALETTE.base,
+    card: PALETTE.surface,
+    border: PALETTE.border,
+    text: PALETTE.textPrimary,
+    primary: PALETTE.accent,
   },
 };
 
 export const AppNavigator: React.FC = () => {
-  const miniPlayerBottomOffset = Platform.OS === 'ios' ? 98 : 90;
+  const insets = useSafeAreaInsets();
+  const miniPlayerBottomOffset = Math.max(insets.bottom, 12) + 74;
 
   return (
     <NavigationContainer theme={customDarkTheme}>
@@ -49,7 +51,7 @@ export const AppNavigator: React.FC = () => {
             },
           }}
           sceneContainerStyle={{
-            backgroundColor: '#09080D',
+            backgroundColor: PALETTE.base,
           }}
         >
           <Tab.Screen name="Beranda" component={HomeScreen} />
@@ -58,7 +60,7 @@ export const AppNavigator: React.FC = () => {
           <Tab.Screen name="Profil" component={ProfileScreen} />
         </Tab.Navigator>
 
-        {/* Global Floating Mini-Player mounted right above the floating iOS Glass TabBar */}
+        {/* Global Floating Mini-Player mounted right above the docked navigation bar */}
         <FloatingMiniPlayer bottomOffset={miniPlayerBottomOffset} />
 
         {/* Global Full-Screen Artist Profile Modal */}
@@ -74,6 +76,6 @@ export const AppNavigator: React.FC = () => {
 const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
-    backgroundColor: '#09080D',
+    backgroundColor: PALETTE.base,
   },
 });

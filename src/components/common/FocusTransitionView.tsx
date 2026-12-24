@@ -6,12 +6,12 @@ interface FocusTransitionViewProps {
 }
 
 /**
- * Stable solid-background container for bottom-tab screens so switching tabs
- * swaps cleanly without post-commit opacity dips or brief native flashes.
+ * Stable flex container for bottom-tab screens so GradientBackground
+ * underneath shows through cleanly without opacity dips or native flashes.
  */
 export const FocusTransitionView: React.FC<FocusTransitionViewProps> = ({ children }) => {
   return (
-    <View style={{ flex: 1, backgroundColor: '#09080D' }}>
+    <View style={{ flex: 1 }}>
       {children}
     </View>
   );

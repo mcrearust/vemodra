@@ -1,21 +1,24 @@
 import { NativeModules, Platform } from 'react-native';
 import { Track } from '../../types/music';
+import {
+  innerTubeSongs,
+  resolveInnerTubeAudioStream,
+} from '../metadata/youtubeInnerTubeClient';
 
 /**
  * On-device YouTube audio resolution.
  *
- * The native side uses NewPipeExtractor to obtain a signed googlevideo URL
- * (audio-only m4a/opus). There is no server-side fallback anymore: when this
- * returns nothing, playback simply stops for that track.
- *
- * The JS cache is a mirror of the native cache. It avoids a bridge round-trip
- * for every tap and lets prewarm results be reused immediately.
+ * On Android APKs, uses NewPipeExtractor (`VemodraStreamResolver`) to obtain a
+ * signed googlevideo URL (audio-only m4a/opus). On iPhone (iOS) and Expo Go
+ * where the Kotlin module is unavailable, falls back to the pure TypeScript
+ * InnerTube client (`youtubeInnerTubeClient.ts`).
  */
 
 const NativeStreamResolver: any =
   Platform.OS === 'android' ? NativeModules.VemodraStreamResolver : null;
 
 export const isNativeStreamResolverAvailable = Boolean(NativeStreamResolver);
+export const isStreamResolverAvailable = true;
 
 const NATIVE_TIMEOUT_MS = 10_000;
 const CACHE_SAFETY_MARGIN_MS = 60_000;
@@ -184,8 +187,6 @@ export async function resolveAudioUrl(
     return track.url || null;
   }
 
-  if (!NativeStreamResolver) return null;
-
   const key = cacheKeyFor(track);
   if (!key) return null;
 
@@ -200,6 +201,31 @@ export async function resolveAudioUrl(
   const title = (track.title || '').trim();
   const artist = (track.artist || '').trim();
   if (!videoId && !title) return null;
+
+  if (!NativeStreamResolver) {
+    try {
+      let targetVideoId = videoId;
+      if (!targetVideoId && title) {
+        const candidates = await innerTubeSongs(`${title} ${artist}`.trim(), 3);
+        const firstId = candidates[0]?.id?.replace(/^yt_/, '') || '';
+        if (/^[A-Za-z0-9_-]{11}$/.test(firstId)) {
+          targetVideoId = firstId;
+        }
+      }
+      if (!targetVideoId) return null;
+      const resolved = await resolveInnerTubeAudioStream(targetVideoId);
+      if (!resolved) return null;
+      return storeResolved(key, resolved);
+    } catch (error) {
+      if (__DEV__) {
+        console.warn(
+          '[StreamResolver] InnerTube resolve failed:',
+          (error as any)?.message || error
+        );
+      }
+      return null;
+    }
+  }
 
   const nativePromise: Promise<any> = NativeStreamResolver.resolve(
     videoId,
@@ -233,7 +259,7 @@ export async function resolveAudioUrl(
  * URL is ready before the user taps play. Deduplicated for a short window.
  */
 export function prewarmStreamUrl(track: Track | null | undefined): void {
-  if (!track || !NativeStreamResolver || isLocalTrack(track)) return;
+  if (!track || isLocalTrack(track)) return;
 
   const key = cacheKeyFor(track);
   if (!key) return;
@@ -250,6 +276,11 @@ export function prewarmStreamUrl(track: Track | null | undefined): void {
         prewarmRequestedAt.delete(cacheKey);
       }
     }
+  }
+
+  if (!NativeStreamResolver) {
+    void resolveAudioUrl(track).catch(() => {});
+    return;
   }
 
   const videoId = extractVideoId(track);

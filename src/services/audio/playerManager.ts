@@ -7,7 +7,7 @@ import { DatabaseService } from '../storage/database';
 import {
   initializeStreamResolver,
   invalidateStreamUrl,
-  isNativeStreamResolverAvailable,
+  isStreamResolverAvailable,
   prewarmStreamUrl,
   resolveAudioUrl,
 } from './streamResolver';
@@ -30,13 +30,24 @@ if (!USE_NATIVE_KOTLIN_AUDIO) {
   }
 }
 
+export interface PlaybackStatusUpdate {
+  isPlaying: boolean;
+  position: number;
+  duration: number;
+  isBuffering?: boolean;
+  playWhenReady?: boolean;
+  isSuppressed?: boolean;
+  failed?: boolean;
+}
+
 let isPlayerInitialized = false;
+let isSwitchingTrack = false;
 let expoAudioPlayerInstance: any = null;
 let statusSub: { remove?: () => void } | null = null;
 let nativeStatusSub: { remove?: () => void } | null = null;
 let nativeCommandSub: { remove?: () => void } | null = null;
 let activeTrackRef: Track | null = null;
-let onStatusUpdateCallback: ((status: { isPlaying: boolean; position: number; duration: number; isBuffering?: boolean }) => void) | null = null;
+let onStatusUpdateCallback: ((status: PlaybackStatusUpdate) => void) | null = null;
 let onPlaybackFinishedCallback: (() => void) | null = null;
 let onPlaybackErrorCallback: ((info: { track: Track | null; reason: string }) => void) | null = null;
 let onRemoteNextCallback: (() => void) | null = null;
@@ -99,6 +110,7 @@ function attachPlayerListener(player: any) {
   if (typeof player.addListener !== 'function') return;
 
   statusSub = player.addListener('playbackStatusUpdate', (status: any) => {
+    if (isSwitchingTrack) return;
     if (player.volume !== undefined && player.volume < 1.0) {
       try { player.volume = 1.0; } catch {}
     }
@@ -183,6 +195,7 @@ function attachNativeKotlinListeners() {
   const emitter = new NativeEventEmitter(NativeKotlinAudio);
 
   nativeStatusSub = emitter.addListener('VemodraAudioStatus', (status: any) => {
+    if (isSwitchingTrack) return;
     const activeTrack = activeTrackRef;
     const pos = typeof status?.position === 'number' ? status.position : 0;
     const dur = typeof status?.duration === 'number' && status.duration > 0
@@ -194,6 +207,8 @@ function attachNativeKotlinListeners() {
       position: pos,
       duration: dur,
       isBuffering: Boolean(status?.isBuffering),
+      playWhenReady: typeof status?.playWhenReady === 'boolean' ? status.playWhenReady : undefined,
+      isSuppressed: typeof status?.isSuppressed === 'boolean' ? status.isSuppressed : undefined,
     });
 
     const metadataDuration = Number(activeTrack?.duration || 0);
@@ -255,7 +270,7 @@ export const PlayerManager = {
   isUsingExpoGo: IS_EXPO_GO,
   isUsingNativeKotlinAudio: USE_NATIVE_KOTLIN_AUDIO,
 
-  setOnStatusUpdate(cb: (status: { isPlaying: boolean; position: number; duration: number; isBuffering?: boolean }) => void) {
+  setOnStatusUpdate(cb: (status: PlaybackStatusUpdate) => void) {
     onStatusUpdateCallback = cb;
   },
 
@@ -320,9 +335,15 @@ export const PlayerManager = {
     isPlayerInitialized = true;
   },
 
-  async playTrack(track: Track, queueList?: Track[], forceResolve: boolean = false): Promise<void> {
+  async playTrack(
+    track: Track,
+    queueList?: Track[],
+    forceResolve: boolean = false,
+    startPositionSec: number = 0
+  ): Promise<void> {
     const requestId = ++currentPlayRequestId;
     activeTrackRef = track;
+    isSwitchingTrack = true;
 
     if (!isPlayerInitialized) {
       await this.initialize();
@@ -335,6 +356,7 @@ export const PlayerManager = {
     const finalPlayUrl = await resolvePlaybackUrl(track, forceResolve);
     if (!finalPlayUrl || requestId !== currentPlayRequestId) {
       if (requestId === currentPlayRequestId) {
+        isSwitchingTrack = false;
         // Extraction failed (age-gated/region-blocked/network). Clear the
         // loading state so the UI doesn't spin forever.
         onStatusUpdateCallback?.({
@@ -342,6 +364,8 @@ export const PlayerManager = {
           position: 0,
           duration: track.duration || 0,
           isBuffering: false,
+          playWhenReady: false,
+          failed: true,
         });
       }
       return;
@@ -355,16 +379,26 @@ export const PlayerManager = {
           track.artist || 'Vemodra',
           track.album || '',
           hdArtworkUrl(track.artwork) || null,
-          Number(track.duration || 0)
+          Number(track.duration || 0),
+          Number(startPositionSec > 0.5 ? startPositionSec : 0)
         );
-        onStatusUpdateCallback?.({
-          isPlaying: true,
-          position: 0,
-          duration: track.duration || 0,
-          isBuffering: true,
-        });
+        if (requestId !== currentPlayRequestId) {
+          return;
+        }
+        isSwitchingTrack = false;
       } catch (err) {
         console.warn('VemodraNativeAudio playTrack warning:', err);
+        if (requestId === currentPlayRequestId) {
+          isSwitchingTrack = false;
+          onStatusUpdateCallback?.({
+            isPlaying: false,
+            position: 0,
+            duration: track.duration || 0,
+            isBuffering: false,
+            playWhenReady: false,
+            failed: true,
+          });
+        }
       }
     } else if (ExpoAudioModule?.createAudioPlayer) {
       try {
@@ -395,14 +429,17 @@ export const PlayerManager = {
 
         player.volume = 1.0;
         player.muted = false;
+        if (startPositionSec > 0.5 && typeof player.seekTo === 'function') {
+          try {
+            await player.seekTo(startPositionSec);
+          } catch {}
+        }
         player.play();
 
-        onStatusUpdateCallback?.({
-          isPlaying: true,
-          position: 0,
-          duration: track.duration || 0,
-          isBuffering: true,
-        });
+        if (requestId !== currentPlayRequestId) {
+          return;
+        }
+        isSwitchingTrack = false;
 
         // Standalone / custom dev builds only (Expo Go lacks AudioControlsService manifest)
         if (!IS_EXPO_GO && typeof player.setActiveForLockScreen === 'function') {
@@ -428,6 +465,17 @@ export const PlayerManager = {
         }
       } catch (err) {
         console.warn('Expo Audio playback warning:', err);
+        if (requestId === currentPlayRequestId) {
+          isSwitchingTrack = false;
+          onStatusUpdateCallback?.({
+            isPlaying: false,
+            position: 0,
+            duration: track.duration || 0,
+            isBuffering: false,
+            playWhenReady: false,
+            failed: true,
+          });
+        }
       }
     }
 
@@ -439,7 +487,7 @@ export const PlayerManager = {
             (t): t is Track => Boolean(t)
           )
         : queueList.filter((t) => t.id !== track.id).slice(0, 3);
-      if (isNativeStreamResolverAvailable) {
+      if (isStreamResolverAvailable) {
         upcoming.forEach((t) => prewarmStreamUrl(t));
       } else {
         sendPrewarmRequest(upcoming.map((t) => t.id));
@@ -452,6 +500,10 @@ export const PlayerManager = {
   },
 
   async togglePlayPause(isPlaying: boolean): Promise<void> {
+    if (isPlaying && isSwitchingTrack) {
+      currentPlayRequestId++;
+      isSwitchingTrack = false;
+    }
     if (USE_NATIVE_KOTLIN_AUDIO) {
       try {
         if (isPlaying) {
@@ -511,6 +563,8 @@ export const PlayerManager = {
   },
 
   async stop(): Promise<void> {
+    currentPlayRequestId++;
+    isSwitchingTrack = false;
     activeTrackRef = null;
     if (USE_NATIVE_KOTLIN_AUDIO) {
       try {
@@ -550,13 +604,11 @@ export const PlayerManager = {
       return;
     }
 
-    if (isNativeStreamResolverAvailable) {
+    if (isStreamResolverAvailable) {
       prewarmStreamUrl(track);
     } else if (track.id) {
       sendPrewarmRequest([track.id]);
     }
-
-    void preloadStreamToDeviceRam(track);
   },
 
   /**
@@ -576,7 +628,7 @@ export const PlayerManager = {
     );
     if (remoteTracks.length === 0) return;
 
-    if (isNativeStreamResolverAvailable) {
+    if (isStreamResolverAvailable) {
       remoteTracks.slice(0, 4).forEach((t) => prewarmStreamUrl(t));
     } else {
       sendPrewarmRequest(remoteTracks.slice(0, 10).map((t) => t.id));

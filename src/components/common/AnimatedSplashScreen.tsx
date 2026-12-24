@@ -1,97 +1,122 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  View,
   StyleSheet,
   Animated,
   Easing,
+  AccessibilityInfo,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { LinearGradient } from 'expo-linear-gradient';
 
-const CUTOFF_SECONDS = 5.75;
-const FALLBACK_EXIT_MS = 7500;
+const PRELOAD_FALLBACK_MS = 8500;
+const POST_PLAY_FALLBACK_MS = 3600;
 
 interface AnimatedSplashScreenProps {
+  onVideoPlaying?: () => void;
   onStartReveal?: () => void;
   onFinish: () => void;
 }
 
 /**
- * Full-portrait pitch-black (#000000) opening screen for 9:16 openingapk.mp4
- * followed by a two-stage veil dissolution into the main Home experience.
+ * Full-portrait pure-black (#000000) opening screen for 9:16 opening-logo-v.mp4.
+ * Uses TextureView with deferred playback until readyToPlay so the full 3.0s
+ * logo draw animation plays smoothly without cropping or premature cutoff.
  */
 export const AnimatedSplashScreen: React.FC<AnimatedSplashScreenProps> = ({
+  onVideoPlaying,
   onStartReveal,
   onFinish,
 }) => {
-  const curtainOpacity = useRef(new Animated.Value(0)).current;
   const veilOpacity = useRef(new Animated.Value(1)).current;
   const veilScale = useRef(new Animated.Value(1)).current;
+  const [hasFirstFrame, setHasFirstFrame] = useState(false);
   const [isVideoCleared, setIsVideoCleared] = useState(false);
 
   const hasExitedRef = useRef(false);
   const hasStartedRef = useRef(false);
+  const reduceMotionRef = useRef(false);
+  const postPlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onVideoPlayingRef = useRef(onVideoPlaying);
+  const onStartRevealRef = useRef(onStartReveal);
+  const onFinishRef = useRef(onFinish);
 
-  const player = useVideoPlayer(require('../../../assets/openingapk.mp4'), (p) => {
+  onVideoPlayingRef.current = onVideoPlaying;
+  onStartRevealRef.current = onStartReveal;
+  onFinishRef.current = onFinish;
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => {});
+  }, []);
+
+  const player = useVideoPlayer(require('../../../assets/opening-logo-v.mp4'), (p) => {
     p.loop = false;
     p.muted = false;
     p.volume = 1.0;
     p.audioMixingMode = 'mixWithOthers';
-    p.timeUpdateEventInterval = 0.15;
-    p.play();
+    p.timeUpdateEventInterval = 0.05;
   });
 
   const triggerExit = () => {
     if (hasExitedRef.current) return;
     hasExitedRef.current = true;
 
-    // Stage 1: Melt video softly into pure black curtain before unmounting SurfaceView
-    Animated.timing(curtainOpacity, {
-      toValue: 1,
-      duration: 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      try {
-        player.pause();
-      } catch {}
-      setIsVideoCleared(true);
-      onStartReveal?.();
+    if (postPlayTimerRef.current) {
+      clearTimeout(postPlayTimerRef.current);
+      postPlayTimerRef.current = null;
+    }
 
-      // Stage 2: Smoothly dissolve the Obsidian veil to reveal Home rising in
-      Animated.parallel([
-        Animated.timing(veilOpacity, {
-          toValue: 0,
-          duration: 520,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(veilScale, {
-          toValue: 1.04,
-          duration: 520,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        onFinish();
-      });
+    try {
+      player.pause();
+    } catch {}
+    setIsVideoCleared(true);
+    onStartRevealRef.current?.();
+
+    const reduceMotion = reduceMotionRef.current;
+    Animated.parallel([
+      Animated.timing(veilOpacity, {
+        toValue: 0,
+        duration: reduceMotion ? 160 : 380,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      ...(reduceMotion
+        ? []
+        : [
+            Animated.timing(veilScale, {
+              toValue: 1.02,
+              duration: 380,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+          ]),
+    ]).start(() => {
+      onFinishRef.current();
     });
   };
 
   useEffect(() => {
-    const statusSub = player.addListener('statusChange', ({ status }) => {
-      if (status === 'readyToPlay' && !hasStartedRef.current) {
-        hasStartedRef.current = true;
-        try {
-          player.play();
-        } catch {}
-      } else if (status === 'error') {
+    const startPlayback = () => {
+      if (hasStartedRef.current || hasExitedRef.current) return;
+      hasStartedRef.current = true;
+      try {
+        player.currentTime = 0;
+        player.play();
+      } catch {}
+      onVideoPlayingRef.current?.();
+      postPlayTimerRef.current = setTimeout(() => {
         triggerExit();
-      }
-    });
+      }, POST_PLAY_FALLBACK_MS);
+    };
 
-    const timeSub = player.addListener('timeUpdate', ({ currentTime }) => {
-      if (currentTime >= CUTOFF_SECONDS) {
+    const statusSub = player.addListener('statusChange', ({ status }) => {
+      if (status === 'readyToPlay') {
+        startPlayback();
+      } else if (status === 'error') {
         triggerExit();
       }
     });
@@ -100,24 +125,23 @@ export const AnimatedSplashScreen: React.FC<AnimatedSplashScreenProps> = ({
       triggerExit();
     });
 
-    const progressWatcher = setInterval(() => {
-      if (hasExitedRef.current) return;
-      try {
-        if (player.currentTime >= CUTOFF_SECONDS) {
-          triggerExit();
-        }
-      } catch {}
-    }, 200);
+    if (player.status === 'readyToPlay') {
+      startPlayback();
+    }
 
-    const safetyTimer = setTimeout(() => {
-      triggerExit();
-    }, FALLBACK_EXIT_MS);
+    const preloadSafetyTimer = setTimeout(() => {
+      if (!hasStartedRef.current) {
+        triggerExit();
+      }
+    }, PRELOAD_FALLBACK_MS);
 
     return () => {
-      clearInterval(progressWatcher);
-      clearTimeout(safetyTimer);
+      clearTimeout(preloadSafetyTimer);
+      if (postPlayTimerRef.current) {
+        clearTimeout(postPlayTimerRef.current);
+        postPlayTimerRef.current = null;
+      }
       statusSub.remove();
-      timeSub.remove();
       endSub.remove();
     };
   }, [player]);
@@ -136,33 +160,17 @@ export const AnimatedSplashScreen: React.FC<AnimatedSplashScreenProps> = ({
       <StatusBar style="light" />
 
       {!isVideoCleared && (
-        <>
+        <View style={[styles.videoWrap, { opacity: hasFirstFrame ? 1 : 0 }]}>
           <VideoView
             player={player}
             style={styles.fullPortraitVideo}
             contentFit="contain"
             nativeControls={false}
-            surfaceType="surfaceView"
+            surfaceType="textureView"
+            onFirstFrameRender={() => setHasFirstFrame(true)}
           />
-
-          <LinearGradient
-            colors={['#000000', 'transparent']}
-            style={styles.topFeather}
-            pointerEvents="none"
-          />
-          <LinearGradient
-            colors={['transparent', '#000000']}
-            style={styles.bottomFeather}
-            pointerEvents="none"
-          />
-        </>
+        </View>
       )}
-
-      {/* Stage-1 black curtain dissolves SurfaceView cleanly before Stage-2 veil fade */}
-      <Animated.View
-        style={[StyleSheet.absoluteFill, styles.blackCurtain, { opacity: curtainOpacity }]}
-        pointerEvents="none"
-      />
     </Animated.View>
   );
 };
@@ -179,26 +187,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  fullPortraitVideo: {
+  videoWrap: {
     width: '100%',
     height: '100%',
     backgroundColor: '#000000',
   },
-  topFeather: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 44,
-  },
-  bottomFeather: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 44,
-  },
-  blackCurtain: {
+  fullPortraitVideo: {
+    width: '100%',
+    height: '100%',
     backgroundColor: '#000000',
   },
 });

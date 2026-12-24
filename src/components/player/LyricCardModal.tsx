@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   Modal,
+  FlatList,
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
@@ -19,7 +20,7 @@ import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import ViewShot from 'react-native-view-shot';
 import { Track } from '../../types/music';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const PREVIEW_CARD_WIDTH = Math.min(SCREEN_WIDTH - 48, 340);
@@ -36,20 +37,21 @@ interface LyricCardModalProps {
   track: Track;
   artworkUrl: string;
   lyrics: LyricCardLine[];
+  initialSelectedIndex?: number | null;
   onClose: () => void;
 }
 
 /**
- * Two-step Spotify-style Lyric Card creator:
+ * Two-step Lyric Card creator:
  * Step 1: Select up to 2 lyric lines under "Max Pilih 2" and confirm.
- * Step 2: Clean edge-to-edge blurred album cover card with bottom-left Vemodra stamp,
- * captured cleanly via ViewShot and saved straight to device gallery.
+ * Step 2: Edge-to-edge blurred album cover card with bottom-left Vemodra stamp.
  */
 export const LyricCardModal: React.FC<LyricCardModalProps> = ({
   visible,
   track,
   artworkUrl,
   lyrics,
+  initialSelectedIndex = null,
   onClose,
 }) => {
   const [step, setStep] = useState<'select' | 'preview'>('select');
@@ -64,12 +66,20 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
   useEffect(() => {
     if (visible) {
       setStep('select');
-      setSelectedIndices([]);
+      if (
+        typeof initialSelectedIndex === 'number' &&
+        initialSelectedIndex >= 0 &&
+        initialSelectedIndex < lyrics.length
+      ) {
+        setSelectedIndices([initialSelectedIndex]);
+      } else {
+        setSelectedIndices([]);
+      }
       setSavedSuccess(false);
       setIsSaving(false);
       setIsSharing(false);
     }
-  }, [visible, track.id]);
+  }, [visible, track.id, initialSelectedIndex, lyrics.length]);
 
   const toggleLineSelection = (idx: number) => {
     setSelectedIndices((prev) => {
@@ -118,7 +128,6 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
 
       await MediaLibrary.saveToLibraryAsync(fileUri);
       setSavedSuccess(true);
-      Alert.alert('Berhasil Disimpan', 'Card Lirik sudah tersimpan di galeri perangkat kamu.');
     } catch (err) {
       console.warn('[LyricCardModal] Save error:', err);
       Alert.alert('Gagal Menyimpan', 'Tidak dapat menyimpan gambar ke galeri perangkat.');
@@ -138,13 +147,18 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
           dialogTitle: `Bagikan Lirik - ${track.title}`,
         });
       }
-    } catch {}
-    finally {
+    } catch {
+    } finally {
       setIsSharing(false);
     }
   };
 
   if (!visible) return null;
+
+  const quoteStyle = {
+    fontSize: selectedTexts.length === 1 ? 22 : 19.5,
+    lineHeight: selectedTexts.length === 1 ? 30 : 27,
+  };
 
   return (
     <Modal
@@ -155,10 +169,9 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.root}>
-        {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            activeOpacity={0.7}
+            activeOpacity={0.74}
             onPress={step === 'preview' ? () => setStep('select') : onClose}
             accessibilityRole="button"
             accessibilityLabel={step === 'preview' ? 'Kembali pilih lirik' : 'Tutup'}
@@ -176,7 +189,7 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
               {step === 'select' ? 'Pilih Lirik' : 'Konfirmasi Card Lirik'}
             </Text>
             <Text numberOfLines={1} style={styles.headerSub}>
-              {track.title} - {track.artist}
+              {track.title} · {track.artist}
             </Text>
           </View>
 
@@ -192,45 +205,47 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
               </Text>
             </View>
 
-            <ScrollView
+            <FlatList
+              data={lyrics}
+              keyExtractor={(line, idx) => `${line.id}_${idx}`}
               style={styles.linesScroll}
               contentContainerStyle={styles.linesContent}
               showsVerticalScrollIndicator={false}
-            >
-              {lyrics.length === 0 ? (
+              ListEmptyComponent={
                 <View style={styles.emptyBox}>
                   <Text style={styles.emptyTitle}>Lirik Belum Tersedia</Text>
                   <Text style={styles.emptySub}>
                     Lagu ini belum memiliki lirik untuk dijadikan Card Lirik.
                   </Text>
                 </View>
-              ) : (
-                lyrics.map((line, idx) => {
-                  const isSelected = selectedIndices.includes(idx);
-                  return (
-                    <TouchableOpacity
-                      key={`${line.id}_${idx}`}
-                      activeOpacity={0.78}
-                      onPress={() => toggleLineSelection(idx)}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: isSelected }}
-                      style={[styles.lineRow, isSelected && styles.lineRowSelected]}
-                    >
-                      <Text style={[styles.lineText, isSelected && styles.lineTextSelected]}>
-                        {line.text}
-                      </Text>
-                      <View style={[styles.checkCircle, isSelected && styles.checkCircleActive]}>
-                        {isSelected && <Check size={14} color={PALETTE.coralInk} strokeWidth={3} />}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </ScrollView>
+              }
+              renderItem={({ item: line, index: idx }) => {
+                const isSelected = selectedIndices.includes(idx);
+                return (
+                  <TouchableOpacity
+                    activeOpacity={0.76}
+                    onPress={() => toggleLineSelection(idx)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                    style={[
+                      styles.lineRow,
+                      isSelected && styles.lineRowSelected,
+                    ]}
+                  >
+                    <Text style={[styles.lineText, isSelected && styles.lineTextSelected]}>
+                      {line.text}
+                    </Text>
+                    <View style={[styles.checkCircle, isSelected && styles.checkCircleActive]}>
+                      {isSelected && <Check size={14} color={PALETTE.accentInk} strokeWidth={3} />}
+                    </View>
+                  </TouchableOpacity>
+                );
+              }}
+            />
 
             <View style={styles.footerBar}>
               <TouchableOpacity
-                activeOpacity={0.85}
+                activeOpacity={0.82}
                 disabled={selectedIndices.length === 0}
                 onPress={() => setStep('preview')}
                 accessibilityRole="button"
@@ -258,36 +273,34 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
             contentContainerStyle={styles.previewContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Edge-to-Edge Full-Bleed Blurred Album Cover Card */}
             <ViewShot
               ref={cardShotRef}
               options={{ format: 'png', quality: 1, result: 'tmpfile' }}
               style={styles.cardPreview}
             >
-              {/* Unpadded full-bleed background fills 100% of card shape */}
               <Image
                 source={{ uri: artworkUrl, cache: 'force-cache' }}
                 style={styles.cardBgArt}
                 blurRadius={40}
                 resizeMode="cover"
+                alt=""
               />
               <LinearGradient
                 colors={[
-                  'rgba(10, 9, 14, 0.34)',
-                  'rgba(10, 9, 14, 0.56)',
-                  'rgba(10, 9, 14, 0.78)',
+                  'rgba(11, 13, 16, 0.36)',
+                  'rgba(11, 13, 16, 0.58)',
+                  'rgba(11, 13, 16, 0.82)',
                 ]}
                 locations={[0, 0.5, 1]}
                 style={StyleSheet.absoluteFill}
               />
 
-              {/* Symmetrical inner content container */}
               <View style={styles.cardInnerPadded}>
-                {/* Song Header */}
                 <View style={styles.cardSongRow}>
                   <Image
                     source={{ uri: artworkUrl, cache: 'force-cache' }}
                     style={styles.cardArtwork}
+                    alt={`Sampul ${track.title}`}
                   />
                   <View style={styles.cardSongMeta}>
                     <Text numberOfLines={1} style={styles.cardSongTitle}>
@@ -299,50 +312,50 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
                   </View>
                 </View>
 
-                {/* Selected Lyrics - crisp symmetrical center */}
                 <View style={styles.cardQuoteBody}>
-                  {selectedTexts.map((txt, i) => (
-                    <Text
-                      key={i}
-                      style={[
-                        styles.cardQuoteText,
-                        {
-                          fontSize: selectedTexts.length === 1 ? 22 : 19.5,
-                          lineHeight: selectedTexts.length === 1 ? 30 : 27,
-                        },
-                      ]}
-                    >
-                      {txt}
+                  {selectedTexts[0] ? (
+                    <Text style={[styles.cardQuoteText, quoteStyle]}>
+                      {selectedTexts[0]}
                     </Text>
-                  ))}
+                  ) : null}
+                  {selectedTexts[1] ? (
+                    <Text style={[styles.cardQuoteText, quoteStyle]}>
+                      {selectedTexts[1]}
+                    </Text>
+                  ) : null}
                 </View>
 
-                {/* Bottom-Left Pure Vemodra Stamp */}
                 <View style={styles.cardBrandFooter}>
                   <Image
                     source={logoSource}
                     style={styles.cardBrandLogo}
                     resizeMode="contain"
+                    alt="Logo Vemodra"
                   />
                   <Text style={styles.cardBrandName}>Vemodra</Text>
                 </View>
               </View>
             </ViewShot>
 
-            {/* Independent Save & Share Action Buttons */}
+            {savedSuccess && (
+              <Text style={styles.savedInlineNotice}>
+                Card Lirik tersimpan di galeri perangkat.
+              </Text>
+            )}
+
             <View style={styles.previewActions}>
               <TouchableOpacity
-                activeOpacity={0.85}
+                activeOpacity={0.82}
                 onPress={handleSaveToDevice}
                 disabled={isSaving || isSharing}
                 style={styles.saveBtn}
                 accessibilityRole="button"
               >
                 {isSaving ? (
-                  <ActivityIndicator size="small" color={PALETTE.coralInk} />
+                  <ActivityIndicator size="small" color={PALETTE.accentInk} />
                 ) : (
                   <>
-                    <Download size={19} color={PALETTE.coralInk} />
+                    <Download size={19} color={PALETTE.accentInk} />
                     <Text style={styles.saveBtnText}>
                       {savedSuccess ? 'Tersimpan di Galeri' : 'Simpan ke Perangkat'}
                     </Text>
@@ -351,7 +364,7 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
               </TouchableOpacity>
 
               <TouchableOpacity
-                activeOpacity={0.82}
+                activeOpacity={0.8}
                 onPress={handleShareCard}
                 disabled={isSaving || isSharing}
                 style={styles.shareBtn}
@@ -359,7 +372,7 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
                 accessibilityLabel="Bagikan Card Lirik"
               >
                 {isSharing ? (
-                  <ActivityIndicator size="small" color={PALETTE.coralAccent} />
+                  <ActivityIndicator size="small" color={PALETTE.steelAccent} />
                 ) : (
                   <Share2 size={19} color={PALETTE.textPrimary} />
                 )}
@@ -382,100 +395,104 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: PALETTE.hairlineBorder,
+    paddingHorizontal: SPACING.md,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
   headerBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.72,
   },
   headerCenter: {
     flex: 1,
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: SPACING.sm,
   },
   headerTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   headerSub: {
     fontSize: 12,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     marginTop: 2,
   },
   sectionHeadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginHorizontal: 18,
-    marginTop: 16,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.lg,
     marginBottom: 10,
   },
   sectionHeadingTitle: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.2,
   },
   sectionHeadingCount: {
     fontSize: 13.5,
-    fontWeight: '700',
-    color: PALETTE.coralAccent,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.steelAccent,
+    fontVariant: ['tabular-nums'],
   },
   linesScroll: {
     flex: 1,
   },
   linesContent: {
-    paddingHorizontal: 18,
-    paddingTop: 4,
-    paddingBottom: 24,
-    gap: 8,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.xxl,
+    gap: SPACING.sm,
   },
   lineRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     minHeight: 54,
-    paddingVertical: 12,
+    paddingVertical: SPACING.md,
     paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: PALETTE.editorialSurface,
+    borderRadius: RADIUS.md,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
   },
   lineRowSelected: {
-    backgroundColor: 'rgba(251, 103, 57, 0.16)',
-    borderColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.steelSoft,
+    borderColor: PALETTE.steelAccent,
   },
   lineText: {
     flex: 1,
     fontSize: 15,
-    fontWeight: '600',
-    color: PALETTE.zincSoft,
-    marginRight: 12,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
+    marginRight: SPACING.md,
     lineHeight: 22,
   },
   lineTextSelected: {
     color: PALETTE.textPrimary,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.bold,
   },
   checkCircle: {
     width: 24,
     height: 24,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
+    borderColor: PALETTE.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkCircleActive: {
-    backgroundColor: PALETTE.coralAccent,
-    borderColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.accent,
+    borderColor: PALETTE.accent,
   },
   emptyBox: {
     paddingVertical: 64,
@@ -483,57 +500,57 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   emptySub: {
     fontSize: 13,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     marginTop: 6,
     textAlign: 'center',
   },
   footerBar: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
     paddingBottom: Platform.OS === 'ios' ? 30 : 22,
-    borderTopWidth: 1,
-    borderTopColor: PALETTE.hairlineBorder,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: PALETTE.border,
     backgroundColor: PALETTE.base,
   },
   primaryCta: {
     minHeight: 50,
-    borderRadius: 25,
-    backgroundColor: PALETTE.coralAccent,
+    borderRadius: RADIUS.full,
+    backgroundColor: PALETTE.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primaryCtaDisabled: {
-    backgroundColor: '#1E1B26',
+    backgroundColor: PALETTE.surfaceElevated,
   },
   primaryCtaText: {
     fontSize: 15,
-    fontWeight: '800',
-    color: PALETTE.coralInk,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.accentInk,
   },
   primaryCtaTextDisabled: {
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
   },
   previewScroll: {
     flex: 1,
   },
   previewContent: {
     alignItems: 'center',
-    paddingVertical: 24,
-    paddingHorizontal: 20,
+    paddingVertical: SPACING.xxl,
+    paddingHorizontal: SPACING.xl,
     paddingBottom: 38,
   },
   cardPreview: {
     width: PREVIEW_CARD_WIDTH,
-    borderRadius: 22,
+    borderRadius: RADIUS.xl,
     overflow: 'hidden',
-    backgroundColor: '#14121A',
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: PALETTE.borderStrong,
     position: 'relative',
   },
   cardBgArt: {
@@ -541,7 +558,7 @@ const styles = StyleSheet.create({
   },
   cardInnerPadded: {
     padding: 22,
-    gap: 20,
+    gap: SPACING.xl,
     zIndex: 2,
   },
   cardSongRow: {
@@ -552,36 +569,36 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 10,
-    backgroundColor: '#1E1B26',
+    backgroundColor: PALETTE.surfaceElevated,
   },
   cardSongMeta: {
     flex: 1,
-    marginLeft: 12,
+    marginLeft: SPACING.md,
   },
   cardSongTitle: {
     fontSize: 15.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textPrimary,
   },
   cardSongArtist: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#E4E4E7',
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
     marginTop: 2,
   },
   cardQuoteBody: {
-    gap: 8,
+    gap: SPACING.sm,
     paddingVertical: 2,
   },
   cardQuoteText: {
-    fontWeight: '800',
-    color: '#FFFFFF',
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textPrimary,
     letterSpacing: -0.3,
   },
   cardBrandFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: SPACING.sm,
   },
   cardBrandLogo: {
     width: 24,
@@ -589,39 +606,45 @@ const styles = StyleSheet.create({
   },
   cardBrandName: {
     fontSize: 14.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.3,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textPrimary,
+    letterSpacing: 0.2,
+  },
+  savedInlineNotice: {
+    marginTop: SPACING.lg,
+    fontSize: 13,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
   },
   previewActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     width: PREVIEW_CARD_WIDTH,
-    marginTop: 22,
+    marginTop: SPACING.xl,
   },
   saveBtn: {
     flex: 1,
     minHeight: 50,
-    borderRadius: 25,
-    backgroundColor: PALETTE.coralAccent,
+    borderRadius: RADIUS.full,
+    backgroundColor: PALETTE.accent,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: SPACING.sm,
   },
   saveBtnText: {
     fontSize: 15,
-    fontWeight: '800',
-    color: PALETTE.coralInk,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.accentInk,
   },
   shareBtn: {
     width: 50,
     height: 50,
     borderRadius: 25,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },

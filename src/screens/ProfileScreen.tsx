@@ -1,18 +1,22 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
   TextInput,
   StyleSheet,
   ScrollView,
+  FlatList,
   Switch,
-  Alert,
+  Pressable,
   TouchableOpacity,
   Modal,
   Platform,
   StatusBar,
+  Keyboard,
+  KeyboardAvoidingView,
 } from 'react-native';
 import Image from '../components/common/ArtworkImage';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useIsFocused, useFocusEffect } from '@react-navigation/native';
 import { FocusTransitionView } from '../components/common/FocusTransitionView';
@@ -21,38 +25,73 @@ import {
   Camera,
   Trash2,
   Check,
-  Heart,
-  ListMusic,
-  History,
   ChevronRight,
   ChevronLeft,
   X,
-  Calendar,
   ImagePlus,
   Pencil,
   Globe,
   Play,
   Crown,
+  Heart,
+  ListMusic,
+  History,
 } from 'lucide-react-native';
 import { useProfileStore } from '../store/useProfileStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { PlayerManager } from '../services/audio/playerManager';
-import { DatabaseService } from '../services/storage/database';
 import { isDevFounder } from '../services/security/securityService';
 import { TrackMenuModal } from '../components/player/TrackMenuModal';
 import { Track } from '../types/music';
-import { PALETTE } from '../theme/colors';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../theme/colors';
 
 const BANNER_PRESETS = [
-  '#09080D',
-  '#14121A',
-  '#FB6739',
-  '#C93556',
-  '#812566',
+  '#090C10',
+  '#1B222C',
+  '#2C353B',
+  '#465057',
   '#1E293B',
-  '#0F766E',
-  '#B45309',
+  '#25303A',
+  '#333D47',
+  '#162028',
 ];
+
+interface BannerColorPickerProps {
+  selectedColor: string;
+  hasImage: boolean;
+  onSelect: (color: string) => void;
+}
+
+const BannerColorPicker: React.FC<BannerColorPickerProps> = ({
+  selectedColor,
+  hasImage,
+  onSelect,
+}) => (
+  <View style={styles.bannerColorRow}>
+    {BANNER_PRESETS.map((color) => {
+      const isSelected = selectedColor === color && !hasImage;
+      return (
+        <TouchableOpacity
+          key={color}
+          activeOpacity={0.8}
+          onPress={() => onSelect(color)}
+          style={[
+            styles.colorDot,
+            { backgroundColor: color },
+            isSelected && styles.colorDotSelected,
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: isSelected }}
+          accessibilityLabel={`Pilih warna banner ${color}`}
+        >
+          {isSelected && (
+            <Check size={14} color={PALETTE.textPrimary} strokeWidth={3} />
+          )}
+        </TouchableOpacity>
+      );
+    })}
+  </View>
+);
 
 export const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<any>();
@@ -68,7 +107,6 @@ export const ProfileScreen: React.FC = () => {
     bio,
     bannerColor,
     bannerImageUri,
-    memberSince,
     photoUri,
     stats,
     profileSongs,
@@ -84,29 +122,47 @@ export const ProfileScreen: React.FC = () => {
 
   const isFocused = useIsFocused();
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (isFocused) {
       refreshProfileSongs();
     }
   }, [isFocused, stats.likedCount]);
 
   const displayedSongs = (profileSongs || []).slice(0, 10);
-
   const isEn = settings.language === 'en';
 
   const [activeTab, setActiveTab] = useState<'main' | 'activity' | 'settings'>('main');
   const mainScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const songsHorizontalRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const songsListRef = useRef<FlatList<Track>>(null);
+  const toastTimerRef = useRef<any>(null);
+
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       return () => {
+        Keyboard.dismiss();
         mainScrollRef.current?.scrollTo({ y: 0, animated: false });
-        songsHorizontalRef.current?.scrollTo({ x: 0, animated: false });
+        songsListRef.current?.scrollToOffset({ offset: 0, animated: false });
         setActiveTab('main');
       };
     }, [])
   );
+
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isLangModalOpen, setIsLangModalOpen] = useState(false);
   const [selectedMenuTrack, setSelectedMenuTrack] = useState<Track | null>(null);
@@ -129,32 +185,24 @@ export const ProfileScreen: React.FC = () => {
       bannerColor: editBannerColor,
     });
     setIsEditModalOpen(false);
-    Alert.alert(
-      isEn ? 'Success' : 'Sukses',
-      isEn ? 'Profile successfully saved!' : 'Profil berhasil disimpan!'
-    );
+    showToast(isEn ? 'Profile saved.' : 'Profil disimpan.');
   };
 
   const handlePickBanner = async () => {
     const success = await pickAndSaveBannerImage();
     if (success) {
-      Alert.alert(
-        isEn ? 'Success' : 'Sukses',
-        isEn ? 'Banner image successfully updated!' : 'Gambar banner berhasil diperbarui!'
-      );
+      showToast(isEn ? 'Banner image updated.' : 'Gambar banner diperbarui.');
     }
   };
 
   const handleRemoveBanner = async () => {
     await removeBannerImage();
-    Alert.alert(
-      isEn ? 'Success' : 'Sukses',
-      isEn ? 'Banner image removed, reset to color preset.' : 'Gambar banner dihapus, kembali ke warna preset.'
+    showToast(
+      isEn ? 'Banner image removed.' : 'Gambar banner dihapus, kembali ke warna preset.'
     );
   };
 
   const t = {
-    memberSince: isEn ? 'Member Since' : 'Bergabung Sejak',
     likedSongs: isEn ? 'Pinned Favorites' : 'Lagu Pilihan Profil',
     tabMain: isEn ? 'Main' : 'Utama',
     tabActivity: isEn ? 'Activity' : 'Aktivitas',
@@ -166,7 +214,7 @@ export const ProfileScreen: React.FC = () => {
     managePlaylists: isEn ? 'Manage My Playlists' : 'Kelola Playlist Saya',
     langHeader: isEn ? 'Language' : 'Bahasa',
     selectLangTitle: isEn ? 'Select Language' : 'Pilih Bahasa',
-    playbackHeader: isEn ? 'Playback & Caching' : 'Pengaturan Pemutar & Caching',
+    playbackHeader: isEn ? 'Playback & Caching' : 'Pemutar & Caching',
     gaplessTitle: 'Gapless Playback',
     gaplessDesc: isEn
       ? 'Smooth transition between queue tracks without gaps.'
@@ -174,7 +222,7 @@ export const ProfileScreen: React.FC = () => {
     cachingTitle: isEn ? 'Local Audio Caching' : 'Audio Caching Lokal',
     cachingDesc: isEn
       ? 'Cache recently played music locally to save data.'
-      : 'Simpan potongan lagu yang baru diputar agar hemat kuota internet.',
+      : 'Simpan potongan lagu yang baru diputar agar hemat kuota.',
     editProfileTitle: isEn ? 'Edit Profile' : 'Edit Profil',
     avatarSection: isEn ? 'Profile Photo' : 'Foto Profil',
     pickAvatarBtn: isEn ? 'Change Photo from Gallery' : 'Ganti Foto dari Galeri',
@@ -193,575 +241,558 @@ export const ProfileScreen: React.FC = () => {
   return (
     <View style={styles.screenRoot}>
       <FocusTransitionView>
-      <ScrollView
-        ref={mainScrollRef}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={{ height: topInset, backgroundColor: PALETTE.base }} />
-
-        {/* 16:9 Profile Banner */}
-        <View
-          style={[
-            styles.bannerContainer,
-            { backgroundColor: bannerColor || PALETTE.editorialSurface },
-          ]}
+        <ScrollView
+          ref={mainScrollRef}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
         >
-          {bannerImageUri && (
-            <Image
-              source={{ uri: bannerImageUri }}
-              style={styles.bannerImage}
-              resizeMode="cover"
-            />
-          )}
+          <View style={{ height: topInset, backgroundColor: PALETTE.base }} />
 
-          <TouchableOpacity
-            onPress={openEditModal}
-            style={styles.bannerPencilBtn}
-            activeOpacity={0.78}
-            accessibilityRole="button"
-            accessibilityLabel={t.editProfileTitle}
+          <View
+            style={[
+              styles.bannerContainer,
+              { backgroundColor: bannerColor || PALETTE.surfaceElevated },
+            ]}
           >
-            <Pencil size={17} color={PALETTE.textPrimary} />
-          </TouchableOpacity>
-        </View>
+            {bannerImageUri && (
+              <Image
+                source={{ uri: bannerImageUri }}
+                style={styles.bannerImage}
+                resizeMode="cover"
+                alt="Banner profil"
+              />
+            )}
 
-        {/* Overlapping Profile Avatar */}
-        <View style={styles.avatarRow}>
-          <View style={styles.avatarWrapper}>
+            <LinearGradient
+              colors={['transparent', 'rgba(9, 12, 16, 0.55)', PALETTE.base]}
+              locations={[0.4, 0.8, 1]}
+              style={styles.bannerFade}
+              pointerEvents="none"
+            />
+
+            <TouchableOpacity
+              activeOpacity={0.78}
+              onPress={openEditModal}
+              style={styles.bannerPencilBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t.editProfileTitle}
+            >
+              <Pencil size={16} color={PALETTE.textPrimary} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.avatarRow}>
             <View style={styles.avatarCircle}>
               {photoUri ? (
-                <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+                <Image
+                  source={{ uri: photoUri }}
+                  style={styles.avatarImage}
+                  alt="Foto profil pengguna"
+                />
               ) : (
                 <View style={styles.avatarPlaceholder}>
-                  <User size={44} color={PALETTE.zincSoft} />
+                  <User size={42} color={PALETTE.textSecondary} />
                 </View>
               )}
             </View>
           </View>
-        </View>
 
-        {/* Profile Identity & Editorial Underline Tabs */}
-        <View style={styles.profileInfoSection}>
-          <View style={styles.nameRow}>
-            <Text style={styles.displayName}>{displayName}</Text>
-            {isDevFounder() && (
-              <View style={styles.crownBadgeContainer}>
-                <Crown size={17} color="#FFD700" fill="#FFD700" />
+          <View style={styles.profileInfoSection}>
+            <View style={styles.nameRow}>
+              <Text style={styles.displayName}>{displayName}</Text>
+              {isDevFounder() && (
+                <Crown size={17} color={PALETTE.accent} fill={PALETTE.accent} />
+              )}
+            </View>
+
+            {bio ? <Text style={styles.bioText}>{bio}</Text> : null}
+
+            {toastMessage && (
+              <View style={styles.inlineToast}>
+                <Check size={15} color={PALETTE.steelAccent} />
+                <Text style={styles.inlineToastText}>{toastMessage}</Text>
               </View>
             )}
-          </View>
 
-          {bio ? <Text style={styles.bioText}>{bio}</Text> : null}
-
-          <View style={styles.tabsSegment} accessibilityRole="tablist">
-            <TouchableOpacity
-              onPress={() => setActiveTab('main')}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'main' }}
-              style={styles.tabSegmentItem}
-            >
-              <Text style={[styles.tabSegmentText, activeTab === 'main' && styles.tabSegmentTextActive]}>
-                {t.tabMain}
-              </Text>
-              <View style={[styles.tabIndicator, activeTab !== 'main' && styles.tabIndicatorHidden]} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setActiveTab('activity')}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'activity' }}
-              style={styles.tabSegmentItem}
-            >
-              <Text style={[styles.tabSegmentText, activeTab === 'activity' && styles.tabSegmentTextActive]}>
-                {t.tabActivity}
-              </Text>
-              <View style={[styles.tabIndicator, activeTab !== 'activity' && styles.tabIndicatorHidden]} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setActiveTab('settings')}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'settings' }}
-              style={styles.tabSegmentItem}
-            >
-              <Text style={[styles.tabSegmentText, activeTab === 'settings' && styles.tabSegmentTextActive]}>
-                {t.tabSettings}
-              </Text>
-              <View style={[styles.tabIndicator, activeTab !== 'settings' && styles.tabIndicatorHidden]} />
-            </TouchableOpacity>
-          </View>
-
-          {activeTab === 'main' && (
-            <View style={styles.tabContentContainer}>
-              <View style={styles.memberSinceCard}>
-                <Text style={styles.sectionHeaderLabel}>{t.memberSince}</Text>
-                <View style={styles.memberSinceRow}>
-                  <View style={styles.memberIconCircle}>
-                    <Calendar size={14} color={PALETTE.coralAccent} />
-                  </View>
-                  <Text style={styles.memberSinceText}>{memberSince || '-'}</Text>
-                </View>
-              </View>
-
-              <View style={styles.favoriteSectionContainer}>
-                <View style={styles.favoriteHeaderRow}>
-                  <Text style={styles.sectionHeaderLabel}>{t.likedSongs}</Text>
-                </View>
-
-                {displayedSongs.length > 0 ? (
-                  <ScrollView
-                    ref={songsHorizontalRef}
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.favoriteCarouselContent}
-                  >
-                    {displayedSongs.map((song, songIndex) => {
-                      const isCurrent = currentTrack?.id === song.id;
-                      const cardArtwork =
-                        song.artwork && !song.artwork.includes('photo-1511671782779-c97d3d27a1d4')
-                          ? song.artwork
-                          : song.id?.startsWith('yt_')
-                          ? `https://i.ytimg.com/vi/${song.id.replace('yt_', '')}/hqdefault.jpg`
-                          : undefined;
-
-                      return (
-                        <TouchableOpacity
-                          key={song.id}
-                          activeOpacity={0.78}
-                          onPressIn={() => PlayerManager.prewarmTrack(song)}
-                          onPress={() => {
-                            if (songIndex === displayedSongs.length - 1 && displayedSongs.length > 1) {
-                              const otherFavorites = displayedSongs.filter((s) => s.id !== song.id);
-                              const shuffledFavorites = [...otherFavorites].sort(() => 0.5 - Math.random());
-                              playTrack(song, [song, ...shuffledFavorites], 'profile_favorites');
-                            } else {
-                              playTrack(song, displayedSongs, 'profile_favorites');
-                            }
-                            openNowPlaying();
-                          }}
-                          onLongPress={() => setSelectedMenuTrack(song)}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Putar ${song.title} oleh ${song.artist}`}
-                          style={styles.favoriteCarouselCard}
-                        >
-                          <View style={[styles.favoriteCardImageWrap, isCurrent && styles.favoriteCardActiveBorder]}>
-                            {cardArtwork ? (
-                              <Image
-                                source={{ uri: cardArtwork, cache: 'force-cache' }}
-                                style={styles.favoriteCardImage}
-                              />
-                            ) : (
-                              <View style={styles.favoriteCardFallback}>
-                                <ListMusic size={26} color={PALETTE.zincMuted} />
-                              </View>
-                            )}
-                            <View
-                              style={[
-                                styles.cardPlayBadge,
-                                isCurrent && isPlaying && styles.cardPlayBadgeActive,
-                              ]}
-                            >
-                              <Play
-                                size={11}
-                                color={isCurrent && isPlaying ? PALETTE.coralInk : PALETTE.textPrimary}
-                                fill={isCurrent && isPlaying ? PALETTE.coralInk : PALETTE.textPrimary}
-                                style={{ marginLeft: 1 }}
-                              />
-                            </View>
-                          </View>
-                          <Text numberOfLines={1} style={styles.favoriteCardTitle}>
-                            {song.title}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.favoriteCardArtist}>
-                            {song.artist}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                ) : (
-                  <View style={styles.emptyFavoriteCard}>
-                    <Text style={styles.emptyFavoriteSubtitle}>
-                      Anda belum menyematkan lagu pilihan ke profil.
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </View>
-          )}
-
-          {activeTab === 'activity' && (
-            <View style={styles.tabContentContainer}>
-              <Text style={styles.sectionHeaderLabel}>{t.activityHeader}</Text>
-
-              <View style={styles.statsGrid}>
-                <View style={styles.statBox}>
-                  <View style={styles.statIconBadge}>
-                    <Heart size={18} color={PALETTE.coralAccent} />
-                  </View>
-                  <Text style={styles.statValue}>{stats.likedCount}</Text>
-                  <Text style={styles.statLabel}>{t.statLiked}</Text>
-                </View>
-
-                <View style={styles.statBox}>
-                  <View style={styles.statIconBadge}>
-                    <ListMusic size={18} color={PALETTE.coralAccent} />
-                  </View>
-                  <Text style={styles.statValue}>{stats.playlistCount}</Text>
-                  <Text style={styles.statLabel}>{t.statPlaylists}</Text>
-                </View>
-
-                <View style={styles.statBox}>
-                  <View style={styles.statIconBadge}>
-                    <History size={18} color={PALETTE.coralAccent} />
-                  </View>
-                  <Text style={styles.statValue}>{stats.playedHistoryCount}</Text>
-                  <Text style={styles.statLabel}>{t.statHistory}</Text>
-                </View>
-              </View>
-
+            {/* Recessed Studio Segmented Switcher (matches Beranda signature) */}
+            <View style={styles.segmentedTrack} accessibilityRole="tablist">
               <TouchableOpacity
-                style={[styles.surfaceCard, { marginTop: 14 }]}
-                activeOpacity={0.75}
-                onPress={() => navigation.navigate('Koleksi', { initialTab: 'playlists' })}
-                accessibilityRole="button"
+                activeOpacity={0.8}
+                onPress={() => setActiveTab('main')}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeTab === 'main' }}
+                style={[styles.segmentTab, activeTab === 'main' && styles.segmentTabActive]}
               >
-                <View style={styles.cardRowBetween}>
-                  <Text style={styles.cardTitle}>{t.managePlaylists}</Text>
-                  <ChevronRight size={18} color={PALETTE.zincMuted} />
-                </View>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {activeTab === 'settings' && (
-            <View style={styles.tabContentContainer}>
-              <Text style={styles.sectionHeaderLabel}>{t.langHeader}</Text>
-              <TouchableOpacity
-                style={[styles.surfaceCard, styles.langPickerRow]}
-                activeOpacity={0.75}
-                onPress={() => setIsLangModalOpen(true)}
-                accessibilityRole="button"
-              >
-                <View style={styles.langLeft}>
-                  <View style={styles.langIconCircle}>
-                    <Globe size={18} color={PALETTE.coralAccent} />
-                  </View>
-                  <View>
-                    <Text style={styles.cardTitle}>{t.langHeader}</Text>
-                    <Text style={styles.langSubLabel}>
-                      {settings.language === 'en' ? 'English (US)' : 'Bahasa Indonesia'}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.langRight}>
-                  <View style={styles.langBadge}>
-                    <Text style={styles.langBadgeText}>
-                      {settings.language === 'en' ? 'EN' : 'ID'}
-                    </Text>
-                  </View>
-                  <ChevronRight size={18} color={PALETTE.zincMuted} />
-                </View>
-              </TouchableOpacity>
-
-              <Text style={[styles.sectionHeaderLabel, { marginTop: 18 }]}>
-                {t.playbackHeader}
-              </Text>
-
-              <View style={styles.surfaceCard}>
-                <View style={styles.settingRow}>
-                  <View style={styles.settingInfo}>
-                    <Text style={styles.settingLabel}>{t.gaplessTitle}</Text>
-                    <Text style={styles.settingDesc}>{t.gaplessDesc}</Text>
-                  </View>
-                  <Switch
-                    value={settings.gaplessPlayback}
-                    onValueChange={(val) => updateSetting('gaplessPlayback', val)}
-                    trackColor={{ false: '#27272A', true: PALETTE.coralAccent }}
-                    thumbColor={settings.gaplessPlayback ? PALETTE.coralInk : '#A1A1AA'}
-                  />
-                </View>
-
-                <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
-                  <View style={styles.settingInfo}>
-                    <Text style={styles.settingLabel}>{t.cachingTitle}</Text>
-                    <Text style={styles.settingDesc}>{t.cachingDesc}</Text>
-                  </View>
-                  <Switch
-                    value={settings.audioCaching}
-                    onValueChange={(val) => updateSetting('audioCaching', val)}
-                    trackColor={{ false: '#27272A', true: PALETTE.coralAccent }}
-                    thumbColor={settings.audioCaching ? PALETTE.coralInk : '#A1A1AA'}
-                  />
-                </View>
-              </View>
-            </View>
-          )}
-        </View>
-      </ScrollView>
-
-      {/* Edit Profile Modal */}
-      <Modal
-        visible={isEditModalOpen}
-        animationType="slide"
-        transparent={false}
-        statusBarTranslucent={true}
-        onRequestClose={() => setIsEditModalOpen(false)}
-      >
-        <View style={[styles.editFullScreenRoot, { paddingTop: topInset }]}>
-          <View style={styles.editFullScreenHeader}>
-            <TouchableOpacity
-              onPress={() => setIsEditModalOpen(false)}
-              style={styles.editBackBtn}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel="Kembali"
-            >
-              <ChevronLeft size={22} color={PALETTE.textPrimary} />
-            </TouchableOpacity>
-
-            <Text style={styles.editFullScreenTitle}>{t.editProfileTitle}</Text>
-
-            <TouchableOpacity
-              onPress={handleSaveProfile}
-              style={styles.editHeaderSaveBtn}
-              activeOpacity={0.82}
-              accessibilityRole="button"
-            >
-              <Text style={styles.editHeaderSaveBtnText}>{t.saveQuick}</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.editFullScreenScroll}
-          >
-            <Text style={[styles.inputLabel, { marginTop: 4 }]}>{t.bannerSection}</Text>
-
-            <View
-              style={[
-                styles.modalBannerPreview,
-                { backgroundColor: editBannerColor || PALETTE.editorialSurface },
-              ]}
-            >
-              {bannerImageUri && (
-                <Image
-                  source={{ uri: bannerImageUri }}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode="cover"
-                />
-              )}
-              <View style={styles.bannerRatioBadge}>
-                <Text style={styles.bannerRatioText}>16:9</Text>
-              </View>
-            </View>
-            <View style={styles.bannerColorRow}>
-              {BANNER_PRESETS.map((color) => (
-                <TouchableOpacity
-                  key={color}
-                  onPress={() => {
-                    setEditBannerColor(color);
-                    if (bannerImageUri) removeBannerImage();
-                  }}
-                  style={[
-                    styles.colorDot,
-                    { backgroundColor: color },
-                    editBannerColor === color && !bannerImageUri && styles.colorDotSelected,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Pilih warna banner ${color}`}
-                >
-                  {editBannerColor === color && !bannerImageUri && (
-                    <Check size={14} color={color === '#FB6739' ? PALETTE.coralInk : '#FFFFFF'} strokeWidth={3} />
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.bannerGalleryRow}>
-              <TouchableOpacity
-                onPress={handlePickBanner}
-                style={styles.pickBannerBtn}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-              >
-                <ImagePlus size={16} color={PALETTE.textPrimary} />
-                <Text style={styles.pickBannerBtnText}>
-                  {bannerImageUri ? t.changeBannerBtn : t.pickBannerBtn}
+                <Text style={[styles.segmentTabText, activeTab === 'main' && styles.segmentTabTextActive]}>
+                  {t.tabMain}
                 </Text>
               </TouchableOpacity>
 
-              {bannerImageUri && (
-                <TouchableOpacity
-                  onPress={handleRemoveBanner}
-                  style={styles.removeBannerBtn}
-                  activeOpacity={0.75}
-                  accessibilityRole="button"
-                  accessibilityLabel="Hapus banner"
-                >
-                  <Trash2 size={16} color="#FCA5A5" />
-                </TouchableOpacity>
-              )}
-            </View>
-
-            <Text style={styles.inputLabel}>{t.avatarSection}</Text>
-            <View style={styles.editAvatarRow}>
-              <View style={styles.editAvatarPreviewCircle}>
-                {photoUri ? (
-                  <Image source={{ uri: photoUri }} style={styles.avatarImage} />
-                ) : (
-                  <View style={styles.avatarPlaceholder}>
-                    <User size={30} color={PALETTE.zincSoft} />
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.editAvatarActions}>
-                <TouchableOpacity
-                  onPress={pickAndSaveProfilePhoto}
-                  style={styles.pickAvatarBtn}
-                  activeOpacity={0.75}
-                  accessibilityRole="button"
-                >
-                  <Camera size={15} color={PALETTE.textPrimary} />
-                  <Text style={styles.pickAvatarBtnText}>
-                    {photoUri ? t.pickAvatarBtn : t.chooseAvatarBtn}
-                  </Text>
-                </TouchableOpacity>
-
-                {photoUri && (
-                  <TouchableOpacity
-                    onPress={removeProfilePhoto}
-                    style={styles.removeAvatarBtn}
-                    activeOpacity={0.75}
-                    accessibilityRole="button"
-                  >
-                    <Trash2 size={15} color="#FCA5A5" />
-                    <Text style={styles.removeAvatarBtnText}>{t.removeAvatarBtn}</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-
-            <Text style={styles.inputLabel}>{t.usernameLabel}</Text>
-            <TextInput
-              value={editName}
-              onChangeText={setEditName}
-              placeholder={t.usernamePlaceholder}
-              placeholderTextColor={PALETTE.zincMuted}
-              style={styles.textInput}
-              maxLength={30}
-            />
-
-            <Text style={styles.inputLabel}>{t.bioLabel}</Text>
-            <TextInput
-              value={editBio}
-              onChangeText={setEditBio}
-              placeholder={t.bioPlaceholder}
-              placeholderTextColor={PALETTE.zincMuted}
-              style={[styles.textInput, styles.textArea]}
-              multiline
-              numberOfLines={3}
-              maxLength={160}
-            />
-          </ScrollView>
-        </View>
-      </Modal>
-
-      {/* Language Selection Modal */}
-      <Modal
-        visible={isLangModalOpen}
-        animationType="fade"
-        transparent={true}
-        onRequestClose={() => setIsLangModalOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setIsLangModalOpen(false)}
-          />
-          <View style={styles.langModalCard}>
-            <View style={styles.langModalHeader}>
-              <Text style={styles.langModalTitle}>{t.selectLangTitle}</Text>
               <TouchableOpacity
-                onPress={() => setIsLangModalOpen(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Tutup pilihan bahasa"
-                style={styles.langCloseBtn}
+                activeOpacity={0.8}
+                onPress={() => setActiveTab('activity')}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeTab === 'activity' }}
+                style={[styles.segmentTab, activeTab === 'activity' && styles.segmentTabActive]}
               >
-                <X size={18} color={PALETTE.textPrimary} />
+                <Text style={[styles.segmentTabText, activeTab === 'activity' && styles.segmentTabTextActive]}>
+                  {t.tabActivity}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setActiveTab('settings')}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeTab === 'settings' }}
+                style={[styles.segmentTab, activeTab === 'settings' && styles.segmentTabActive]}
+              >
+                <Text style={[styles.segmentTabText, activeTab === 'settings' && styles.segmentTabTextActive]}>
+                  {t.tabSettings}
+                </Text>
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-              style={[
-                styles.langOptionItem,
-                settings.language === 'id' && styles.langOptionItemActive,
-              ]}
-              onPress={() => {
-                updateSetting('language', 'id');
-                setIsLangModalOpen(false);
-              }}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-            >
-              <View style={styles.langOptionRow}>
-                <View style={styles.langCodeChip}>
-                  <Text style={styles.langCodeChipText}>ID</Text>
-                </View>
-                <View>
-                  <Text style={styles.langOptionText}>Bahasa Indonesia</Text>
-                  <Text style={styles.langOptionSub}>Indonesia (ID)</Text>
-                </View>
-              </View>
-              {settings.language === 'id' && (
-                <View style={styles.langCheckBadge}>
-                  <Check size={14} color={PALETTE.coralInk} strokeWidth={3} />
-                </View>
-              )}
-            </TouchableOpacity>
+            {activeTab === 'main' && (
+              <View style={styles.tabContentContainer}>
+                <View style={styles.favoriteSectionContainer}>
+                  <Text style={styles.sectionHeaderLabel}>{t.likedSongs}</Text>
 
-            <TouchableOpacity
-              style={[
-                styles.langOptionItem,
-                settings.language === 'en' && styles.langOptionItemActive,
-              ]}
-              onPress={() => {
-                updateSetting('language', 'en');
-                setIsLangModalOpen(false);
-              }}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-            >
-              <View style={styles.langOptionRow}>
-                <View style={styles.langCodeChip}>
-                  <Text style={styles.langCodeChipText}>EN</Text>
-                </View>
-                <View>
-                  <Text style={styles.langOptionText}>English</Text>
-                  <Text style={styles.langOptionSub}>English (US)</Text>
+                  {displayedSongs.length > 0 ? (
+                    <FlatList
+                      ref={songsListRef}
+                      horizontal
+                      data={displayedSongs}
+                      keyExtractor={(song) => song.id}
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.favoriteCarouselContent}
+                      renderItem={({ item: song, index: songIndex }) => {
+                        const isCurrent = currentTrack?.id === song.id;
+                        const cardArtwork =
+                          song.artwork && !song.artwork.includes('photo-1511671782779-c97d3d27a1d4')
+                            ? song.artwork
+                            : song.id?.startsWith('yt_')
+                            ? `https://i.ytimg.com/vi/${song.id.replace('yt_', '')}/hqdefault.jpg`
+                            : undefined;
+
+                        return (
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            onPressIn={() => PlayerManager.prewarmTrack(song)}
+                            onPress={() => {
+                              if (songIndex === displayedSongs.length - 1 && displayedSongs.length > 1) {
+                                const otherFavorites = displayedSongs.filter((s) => s.id !== song.id);
+                                const shuffledFavorites = [...otherFavorites].sort(() => 0.5 - Math.random());
+                                playTrack(song, [song, ...shuffledFavorites], 'profile_favorites');
+                              } else {
+                                playTrack(song, displayedSongs, 'profile_favorites');
+                              }
+                              openNowPlaying();
+                            }}
+                            onLongPress={() => setSelectedMenuTrack(song)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Putar ${song.title} oleh ${song.artist}`}
+                            style={styles.favoriteCarouselCard}
+                          >
+                            <View style={[styles.favoriteCardImageWrap, isCurrent && styles.favoriteCardActiveBorder]}>
+                              {cardArtwork ? (
+                                <Image
+                                  source={{ uri: cardArtwork, cache: 'force-cache' }}
+                                  style={styles.favoriteCardImage}
+                                  alt={`Sampul ${song.title}`}
+                                />
+                              ) : (
+                                <View style={styles.favoriteCardFallback}>
+                                  <User size={24} color={PALETTE.textMuted} />
+                                </View>
+                              )}
+                              <View
+                                style={[
+                                  styles.cardPlayBadge,
+                                  isCurrent && isPlaying && styles.cardPlayBadgeActive,
+                                ]}
+                              >
+                                <Play
+                                  size={11}
+                                  color={isCurrent && isPlaying ? PALETTE.accentInk : PALETTE.textPrimary}
+                                  fill={isCurrent && isPlaying ? PALETTE.accentInk : PALETTE.textPrimary}
+                                  style={{ marginLeft: 1 }}
+                                />
+                              </View>
+                            </View>
+                            <Text numberOfLines={1} style={styles.favoriteCardTitle}>
+                              {song.title}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.favoriteCardArtist}>
+                              {song.artist}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      }}
+                    />
+                  ) : (
+                    <View style={styles.emptyFavoriteCard}>
+                      <Text style={styles.emptyFavoriteSubtitle}>
+                        Anda belum menyematkan lagu pilihan ke profil.
+                      </Text>
+                    </View>
+                  )}
                 </View>
               </View>
-              {settings.language === 'en' && (
-                <View style={styles.langCheckBadge}>
-                  <Check size={14} color={PALETTE.coralInk} strokeWidth={3} />
+            )}
+
+            {activeTab === 'activity' && (
+              <View style={styles.tabContentContainer}>
+                <Text style={styles.sectionHeaderLabel}>{t.activityHeader}</Text>
+
+                <View style={styles.statsGrid}>
+                  <View style={styles.statBox}>
+                    <Heart size={18} color={PALETTE.steelAccent} />
+                    <Text style={styles.statValue}>{stats.likedCount}</Text>
+                    <Text style={styles.statLabel}>{t.statLiked}</Text>
+                  </View>
+
+                  <View style={styles.statBox}>
+                    <ListMusic size={18} color={PALETTE.steelAccent} />
+                    <Text style={styles.statValue}>{stats.playlistCount}</Text>
+                    <Text style={styles.statLabel}>{t.statPlaylists}</Text>
+                  </View>
+
+                  <View style={styles.statBox}>
+                    <History size={18} color={PALETTE.steelAccent} />
+                    <Text style={styles.statValue}>{stats.playedHistoryCount}</Text>
+                    <Text style={styles.statLabel}>{t.statHistory}</Text>
+                  </View>
                 </View>
-              )}
-            </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.76}
+                  style={styles.listRowCard}
+                  onPress={() => navigation.navigate('Koleksi', { initialTab: 'playlists' })}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.cardTitle}>{t.managePlaylists}</Text>
+                  <ChevronRight size={18} color={PALETTE.textMuted} />
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {activeTab === 'settings' && (
+              <View style={styles.tabContentContainer}>
+                <Text style={styles.sectionHeaderLabel}>{t.langHeader}</Text>
+                <TouchableOpacity
+                  activeOpacity={0.76}
+                  style={styles.settingsCard}
+                  onPress={() => setIsLangModalOpen(true)}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.langPickerRow}>
+                    <View style={styles.langLeft}>
+                      <Globe size={19} color={PALETTE.steelAccent} />
+                      <View>
+                        <Text style={styles.cardTitle}>{t.langHeader}</Text>
+                        <Text style={styles.langSubLabel}>
+                          {settings.language === 'en' ? 'English (US)' : 'Bahasa Indonesia'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.langRight}>
+                      <Text style={styles.langBadgeText}>
+                        {settings.language === 'en' ? 'EN' : 'ID'}
+                      </Text>
+                      <ChevronRight size={18} color={PALETTE.textMuted} />
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                <Text style={[styles.sectionHeaderLabel, { marginTop: SPACING.xl }]}>
+                  {t.playbackHeader}
+                </Text>
+
+                <View style={styles.settingsCard}>
+                  <View style={[styles.settingRow, styles.settingRowBorder]}>
+                    <View style={styles.settingInfo}>
+                      <Text style={styles.settingLabel}>{t.gaplessTitle}</Text>
+                      <Text style={styles.settingDesc}>{t.gaplessDesc}</Text>
+                    </View>
+                    <Switch
+                      value={settings.gaplessPlayback}
+                      onValueChange={(val) => updateSetting('gaplessPlayback', val)}
+                      trackColor={{ false: PALETTE.surfaceContainerHigh, true: PALETTE.steelAccent }}
+                      thumbColor={settings.gaplessPlayback ? PALETTE.accent : PALETTE.textMuted}
+                    />
+                  </View>
+
+                  <View style={styles.settingRow}>
+                    <View style={styles.settingInfo}>
+                      <Text style={styles.settingLabel}>{t.cachingTitle}</Text>
+                      <Text style={styles.settingDesc}>{t.cachingDesc}</Text>
+                    </View>
+                    <Switch
+                      value={settings.audioCaching}
+                      onValueChange={(val) => updateSetting('audioCaching', val)}
+                      trackColor={{ false: PALETTE.surfaceContainerHigh, true: PALETTE.steelAccent }}
+                      thumbColor={settings.audioCaching ? PALETTE.accent : PALETTE.textMuted}
+                    />
+                  </View>
+                </View>
+              </View>
+            )}
           </View>
-        </View>
-      </Modal>
+        </ScrollView>
 
-      <TrackMenuModal
-        track={selectedMenuTrack}
-        visible={Boolean(selectedMenuTrack)}
-        onClose={() => {
-          setSelectedMenuTrack(null);
-          refreshProfileSongs();
-        }}
-      />
+        {/* Edit Profile Modal */}
+        <Modal
+          visible={isEditModalOpen}
+          animationType="slide"
+          transparent={false}
+          statusBarTranslucent={true}
+          onRequestClose={() => setIsEditModalOpen(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[styles.editFullScreenRoot, { paddingTop: topInset }]}
+          >
+            <View style={styles.editFullScreenHeader}>
+              <TouchableOpacity
+                activeOpacity={0.74}
+                onPress={() => setIsEditModalOpen(false)}
+                style={styles.editBackBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Kembali"
+              >
+                <ChevronLeft size={22} color={PALETTE.textPrimary} />
+              </TouchableOpacity>
+
+              <Text style={styles.editFullScreenTitle}>{t.editProfileTitle}</Text>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={handleSaveProfile}
+                style={styles.editHeaderSaveBtn}
+                accessibilityRole="button"
+              >
+                <Text style={styles.editHeaderSaveBtnText}>{t.saveQuick}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.editFullScreenScroll}
+            >
+              <Text style={[styles.inputLabel, { marginTop: SPACING.xs }]}>{t.bannerSection}</Text>
+
+              <View
+                style={[
+                  styles.modalBannerPreview,
+                  { backgroundColor: editBannerColor || PALETTE.surfaceElevated },
+                ]}
+              >
+                {bannerImageUri && (
+                  <Image
+                    source={{ uri: bannerImageUri }}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode="cover"
+                    alt="Pratinjau banner profil"
+                  />
+                )}
+                <View style={styles.bannerRatioBadge}>
+                  <Text style={styles.bannerRatioText}>16:9</Text>
+                </View>
+              </View>
+
+              <BannerColorPicker
+                selectedColor={editBannerColor}
+                hasImage={Boolean(bannerImageUri)}
+                onSelect={(color) => {
+                  setEditBannerColor(color);
+                  if (bannerImageUri) removeBannerImage();
+                }}
+              />
+
+              <View style={styles.bannerGalleryRow}>
+                <TouchableOpacity
+                  activeOpacity={0.78}
+                  onPress={handlePickBanner}
+                  style={styles.pickBannerBtn}
+                  accessibilityRole="button"
+                >
+                  <ImagePlus size={16} color={PALETTE.textPrimary} />
+                  <Text style={styles.pickBannerBtnText}>
+                    {bannerImageUri ? t.changeBannerBtn : t.pickBannerBtn}
+                  </Text>
+                </TouchableOpacity>
+
+                {bannerImageUri && (
+                  <TouchableOpacity
+                    activeOpacity={0.78}
+                    onPress={handleRemoveBanner}
+                    style={styles.removeBannerBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Hapus banner"
+                  >
+                    <Trash2 size={16} color={PALETTE.destructive} />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <Text style={styles.inputLabel}>{t.avatarSection}</Text>
+              <View style={styles.editAvatarRow}>
+                <View style={styles.editAvatarPreviewCircle}>
+                  {photoUri ? (
+                    <Image
+                      source={{ uri: photoUri }}
+                      style={styles.avatarImage}
+                      alt="Pratinjau foto profil"
+                    />
+                  ) : (
+                    <View style={styles.avatarPlaceholder}>
+                      <User size={30} color={PALETTE.textSecondary} />
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.editAvatarActions}>
+                  <TouchableOpacity
+                    activeOpacity={0.78}
+                    onPress={pickAndSaveProfilePhoto}
+                    style={styles.pickAvatarBtn}
+                    accessibilityRole="button"
+                  >
+                    <Camera size={15} color={PALETTE.textPrimary} />
+                    <Text style={styles.pickAvatarBtnText}>
+                      {photoUri ? t.pickAvatarBtn : t.chooseAvatarBtn}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {photoUri && (
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={removeProfilePhoto}
+                      style={styles.removeAvatarBtn}
+                      accessibilityRole="button"
+                    >
+                      <Trash2 size={15} color={PALETTE.destructive} />
+                      <Text style={styles.removeAvatarBtnText}>{t.removeAvatarBtn}</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+
+              <Text style={styles.inputLabel}>{t.usernameLabel}</Text>
+              <TextInput
+                value={editName}
+                onChangeText={setEditName}
+                placeholder={t.usernamePlaceholder}
+                placeholderTextColor={PALETTE.textMuted}
+                style={styles.textInput}
+                maxLength={30}
+              />
+
+              <Text style={styles.inputLabel}>{t.bioLabel}</Text>
+              <TextInput
+                value={editBio}
+                onChangeText={setEditBio}
+                placeholder={t.bioPlaceholder}
+                placeholderTextColor={PALETTE.textMuted}
+                style={[styles.textInput, styles.textArea]}
+                multiline
+                numberOfLines={3}
+                maxLength={160}
+              />
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        {/* Bottom Sheet: Language Selection */}
+        <Modal
+          visible={isLangModalOpen}
+          animationType="fade"
+          transparent={true}
+          statusBarTranslucent={true}
+          onRequestClose={() => setIsLangModalOpen(false)}
+        >
+          <View style={styles.sheetBackdrop}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setIsLangModalOpen(false)}
+            />
+            <View style={[styles.langSheetCard, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+              <View style={styles.sheetHandle} />
+              <View style={styles.langModalHeader}>
+                <Text style={styles.langModalTitle}>{t.selectLangTitle}</Text>
+                <TouchableOpacity
+                  activeOpacity={0.72}
+                  onPress={() => setIsLangModalOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tutup pilihan bahasa"
+                  style={styles.langCloseBtn}
+                >
+                  <X size={18} color={PALETTE.textPrimary} />
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                activeOpacity={0.76}
+                style={[
+                  styles.langOptionItem,
+                  settings.language === 'id' && styles.langOptionItemActive,
+                ]}
+                onPress={() => {
+                  updateSetting('language', 'id');
+                  setIsLangModalOpen(false);
+                }}
+                accessibilityRole="button"
+              >
+                <View style={styles.langOptionRow}>
+                  <Text style={styles.langCodeText}>ID</Text>
+                  <View>
+                    <Text style={styles.langOptionText}>Bahasa Indonesia</Text>
+                    <Text style={styles.langOptionSub}>Indonesia (ID)</Text>
+                  </View>
+                </View>
+                {settings.language === 'id' && (
+                  <Check size={18} color={PALETTE.steelAccent} strokeWidth={2.8} />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.76}
+                style={[
+                  styles.langOptionItem,
+                  styles.langOptionLast,
+                  settings.language === 'en' && styles.langOptionItemActive,
+                ]}
+                onPress={() => {
+                  updateSetting('language', 'en');
+                  setIsLangModalOpen(false);
+                }}
+                accessibilityRole="button"
+              >
+                <View style={styles.langOptionRow}>
+                  <Text style={styles.langCodeText}>EN</Text>
+                  <View>
+                    <Text style={styles.langOptionText}>English</Text>
+                    <Text style={styles.langOptionSub}>English (US)</Text>
+                  </View>
+                </View>
+                {settings.language === 'en' && (
+                  <Check size={18} color={PALETTE.steelAccent} strokeWidth={2.8} />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        <TrackMenuModal
+          track={selectedMenuTrack}
+          visible={Boolean(selectedMenuTrack)}
+          onClose={() => {
+            setSelectedMenuTrack(null);
+            refreshProfileSongs();
+          }}
+        />
       </FocusTransitionView>
     </View>
   );
@@ -773,74 +804,75 @@ const styles = StyleSheet.create({
     backgroundColor: PALETTE.base,
   },
   scrollContent: {
-    paddingBottom: 144,
+    paddingBottom: 162,
   },
   bannerContainer: {
     width: '100%',
     aspectRatio: 16 / 9,
     position: 'relative',
     overflow: 'hidden',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.hairlineBorder,
   },
   bannerImage: {
     width: '100%',
     height: '100%',
   },
+  bannerFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '60%',
+  },
   modalBannerPreview: {
     width: '100%',
     aspectRatio: 16 / 9,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     overflow: 'hidden',
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
     position: 'relative',
   },
   bannerRatioBadge: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(9, 8, 13, 0.78)',
-    paddingHorizontal: 8,
+    top: SPACING.sm,
+    right: SPACING.sm,
+    backgroundColor: 'rgba(9, 12, 16, 0.78)',
+    paddingHorizontal: SPACING.sm,
     paddingVertical: 3,
     borderRadius: 6,
   },
   bannerRatioText: {
     color: PALETTE.textPrimary,
     fontSize: 10.5,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
+    fontVariant: ['tabular-nums'],
   },
   bannerPencilBtn: {
     position: 'absolute',
-    top: 12,
+    top: SPACING.md,
     right: 14,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(9, 8, 13, 0.72)',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(9, 12, 16, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
+    borderColor: PALETTE.borderStrong,
     zIndex: 10,
   },
   avatarRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 18,
+    paddingHorizontal: SPACING.lg,
     marginTop: -44,
-  },
-  avatarWrapper: {
-    position: 'relative',
-    width: 88,
-    height: 88,
   },
   avatarCircle: {
     width: 88,
     height: 88,
     borderRadius: 44,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
     borderWidth: 4,
     borderColor: PALETTE.base,
     overflow: 'hidden',
@@ -854,137 +886,94 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   profileInfoSection: {
-    paddingHorizontal: 18,
-    marginTop: 12,
+    paddingHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  crownBadgeContainer: {
-    backgroundColor: 'rgba(255, 215, 0, 0.14)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 215, 0, 0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: SPACING.sm,
   },
   displayName: {
     fontSize: 24,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.4,
   },
   bioText: {
     fontSize: 13.5,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textSecondary,
     marginTop: 6,
     lineHeight: 19,
   },
-  tabsSegment: {
+  inlineToast: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 18,
-    gap: 24,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.hairlineBorder,
-  },
-  tabSegmentItem: {
-    minHeight: 44,
-    justifyContent: 'flex-end',
-  },
-  tabSegmentText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: PALETTE.zincMuted,
-    paddingBottom: 10,
-  },
-  tabSegmentTextActive: {
-    color: PALETTE.textPrimary,
-    fontWeight: '800',
-  },
-  tabIndicator: {
-    height: 3,
-    backgroundColor: PALETTE.coralAccent,
-    borderRadius: 2,
-  },
-  tabIndicatorHidden: {
-    backgroundColor: 'transparent',
-  },
-  tabContentContainer: {
-    marginTop: 18,
-  },
-  surfaceCard: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    gap: SPACING.sm,
+    marginTop: SPACING.md,
+    paddingVertical: 10,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: PALETTE.surfaceElevated,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.borderStrong,
   },
-  cardRowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 28,
-  },
-  cardTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
+  inlineToastText: {
+    fontSize: 13,
+    fontWeight: TYPE_WEIGHT.medium,
     color: PALETTE.textPrimary,
   },
-  memberSinceCard: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-  },
-  sectionHeaderLabel: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: PALETTE.zincMuted,
-    marginBottom: 8,
-  },
-  memberSinceRow: {
+  segmentedTrack: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    backgroundColor: PALETTE.surfaceRecessed,
+    borderRadius: RADIUS.md,
+    padding: 3,
+    marginTop: SPACING.lg,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
   },
-  memberIconCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(251, 103, 57, 0.14)',
+  segmentTab: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  memberSinceText: {
+  segmentTabActive: {
+    backgroundColor: PALETTE.surfaceElevated,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
+  },
+  segmentTabText: {
     fontSize: 13.5,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textMuted,
+  },
+  segmentTabTextActive: {
     color: PALETTE.textPrimary,
-    fontWeight: '600',
+    fontWeight: TYPE_WEIGHT.bold,
+  },
+  tabContentContainer: {
+    marginTop: SPACING.lg,
+  },
+  sectionHeaderLabel: {
+    fontSize: 12.5,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textMuted,
+    marginBottom: 8,
   },
   favoriteSectionContainer: {
-    marginTop: 20,
-    marginBottom: 8,
+    marginBottom: SPACING.sm,
     width: '100%',
   },
-  favoriteHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
   favoriteCarouselContent: {
-    gap: 12,
-    paddingRight: 20,
-    paddingBottom: 4,
+    gap: SPACING.md,
+    paddingRight: SPACING.xl,
+    paddingBottom: SPACING.xs,
+    paddingTop: SPACING.xs,
   },
   favoriteCarouselCard: {
     width: 112,
@@ -992,15 +981,15 @@ const styles = StyleSheet.create({
   favoriteCardImageWrap: {
     width: 112,
     height: 112,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
   },
   favoriteCardActiveBorder: {
-    borderColor: PALETTE.coralAccent,
+    borderColor: PALETTE.steelAccent,
     borderWidth: 1.5,
   },
   favoriteCardImage: {
@@ -1012,7 +1001,7 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   cardPlayBadge: {
     position: 'absolute',
@@ -1021,140 +1010,178 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(9, 8, 13, 0.78)',
+    backgroundColor: 'rgba(9, 12, 16, 0.80)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   cardPlayBadgeActive: {
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.accent,
   },
   favoriteCardTitle: {
     color: PALETTE.textPrimary,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
     marginTop: 6,
   },
   favoriteCardArtist: {
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     fontSize: 11.5,
-    fontWeight: '500',
+    fontWeight: TYPE_WEIGHT.medium,
     marginTop: 2,
   },
   emptyFavoriteCard: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 14,
-    paddingVertical: 18,
-    paddingHorizontal: 16,
+    backgroundColor: PALETTE.surface,
+    borderRadius: RADIUS.md,
+    paddingVertical: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
   },
   emptyFavoriteSubtitle: {
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: TYPE_WEIGHT.medium,
     textAlign: 'center',
   },
   statsGrid: {
     flexDirection: 'row',
     gap: 10,
+    marginTop: SPACING.xs,
   },
   statBox: {
     flex: 1,
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-    alignItems: 'center',
+    backgroundColor: PALETTE.surface,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-  },
-  statIconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(251, 103, 57, 0.14)',
+    borderColor: PALETTE.border,
+    paddingVertical: SPACING.lg,
+    paddingHorizontal: SPACING.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    gap: 6,
   },
   statValue: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 20,
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     fontVariant: ['tabular-nums'],
   },
   statLabel: {
     fontSize: 11.5,
-    color: PALETTE.zincMuted,
-    marginTop: 2,
+    color: PALETTE.textMuted,
     textAlign: 'center',
+  },
+  listRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 54,
+    marginTop: SPACING.md,
+    paddingHorizontal: 14,
+    paddingVertical: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  settingsCard: {
+    backgroundColor: PALETTE.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+    paddingHorizontal: 14,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textPrimary,
   },
   langPickerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
+    minHeight: 58,
+    paddingVertical: SPACING.md,
   },
   langLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  langIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(251, 103, 57, 0.14)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 14,
   },
   langSubLabel: {
     fontSize: 12.5,
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     marginTop: 2,
   },
   langRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-  },
-  langBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
+    gap: SPACING.sm,
   },
   langBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: PALETTE.coralAccent,
+    fontSize: 12.5,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textSecondary,
   },
-  modalBackdrop: {
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 60,
+    paddingVertical: SPACING.md,
+  },
+  settingRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
+  },
+  settingInfo: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
-    justifyContent: 'center',
+    marginRight: SPACING.md,
   },
-  langModalCard: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 18,
-    padding: 20,
-    width: '88%',
-    maxWidth: 360,
+  settingLabel: {
+    fontSize: 14.5,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textPrimary,
+  },
+  settingDesc: {
+    fontSize: 12.5,
+    color: PALETTE.textMuted,
+    marginTop: 2,
+    lineHeight: 18,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 7, 10, 0.78)',
+    justifyContent: 'flex-end',
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: PALETTE.borderStrong,
     alignSelf: 'center',
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    marginBottom: SPACING.md,
+  },
+  langSheetCard: {
+    backgroundColor: PALETTE.surfaceElevated,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    paddingTop: 10,
+    paddingHorizontal: SPACING.xl,
+    borderTopWidth: 1,
+    borderColor: PALETTE.borderStrong,
   },
   langModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
+    marginBottom: SPACING.xs,
   },
   langModalTitle: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   langCloseBtn: {
@@ -1167,79 +1194,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 54,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-    backgroundColor: PALETTE.base,
+    minHeight: 58,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
+  },
+  langOptionLast: {
+    borderBottomWidth: 0,
   },
   langOptionItemActive: {
-    backgroundColor: 'rgba(251, 103, 57, 0.12)',
-    borderColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.steelSubtle,
+    borderRadius: RADIUS.md,
   },
   langOptionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
   },
-  langCodeChip: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: PALETTE.editorialSurface,
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  langCodeChipText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: PALETTE.textPrimary,
+  langCodeText: {
+    width: 28,
+    fontSize: 13,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.textSecondary,
   },
   langOptionText: {
-    fontSize: 14.5,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
   },
   langOptionSub: {
     fontSize: 12,
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     marginTop: 1,
-  },
-  langCheckBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: PALETTE.coralAccent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 52,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.hairlineBorder,
-  },
-  settingInfo: {
-    flex: 1,
-    marginRight: 12,
-  },
-  settingLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: PALETTE.textPrimary,
-  },
-  settingDesc: {
-    fontSize: 12,
-    color: PALETTE.zincMuted,
-    marginTop: 2,
   },
   editFullScreenRoot: {
     flex: 1,
@@ -1249,119 +1236,121 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: PALETTE.hairlineBorder,
+    borderBottomColor: PALETTE.border,
   },
   editBackBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   editFullScreenTitle: {
     fontSize: 17,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   editHeaderSaveBtn: {
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.accent,
     minHeight: 40,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADIUS.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   editHeaderSaveBtnText: {
-    color: PALETTE.coralInk,
+    color: PALETTE.accentInk,
     fontSize: 13.5,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
   },
   editFullScreenScroll: {
-    padding: 20,
+    padding: SPACING.xl,
     paddingBottom: 50,
   },
   editAvatarRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    marginBottom: 8,
+    marginBottom: SPACING.sm,
     marginTop: 6,
   },
   editAvatarPreviewCircle: {
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: PALETTE.editorialSurface,
-    borderWidth: 1.5,
-    borderColor: PALETTE.hairlineBorder,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderWidth: 1,
+    borderColor: PALETTE.borderStrong,
     overflow: 'hidden',
   },
   editAvatarActions: {
     flex: 1,
-    gap: 8,
+    gap: SPACING.sm,
   },
   pickAvatarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
-    minHeight: 44,
+    backgroundColor: PALETTE.surface,
+    minHeight: 46,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
     gap: 6,
   },
   pickAvatarBtnText: {
     color: PALETTE.textPrimary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: TYPE_WEIGHT.semibold,
   },
   removeAvatarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
-    minHeight: 44,
+    backgroundColor: PALETTE.destructiveBg,
+    minHeight: 46,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
+    borderColor: PALETTE.destructiveBorder,
     gap: 6,
   },
   removeAvatarBtnText: {
-    color: '#FCA5A5',
+    color: PALETTE.destructive,
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
   },
   inputLabel: {
     fontSize: 12.5,
-    fontWeight: '700',
-    color: PALETTE.zincMuted,
-    marginBottom: 8,
+    fontWeight: TYPE_WEIGHT.semibold,
+    color: PALETTE.textMuted,
+    marginBottom: SPACING.sm,
     marginTop: 14,
   },
   bannerColorRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: SPACING.md,
     marginBottom: 10,
   },
   colorDot: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: PALETTE.borderStrong,
   },
   colorDotSelected: {
-    borderColor: '#FFFFFF',
+    borderColor: PALETTE.accent,
     borderWidth: 2,
   },
   bannerGalleryRow: {
@@ -1374,38 +1363,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
-    minHeight: 44,
-    borderRadius: 10,
+    backgroundColor: PALETTE.surface,
+    minHeight: 46,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-    gap: 8,
+    borderColor: PALETTE.border,
+    gap: SPACING.sm,
   },
   pickBannerBtnText: {
     color: PALETTE.textPrimary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: TYPE_WEIGHT.semibold,
   },
   removeBannerBtn: {
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
-    minWidth: 44,
-    minHeight: 44,
+    backgroundColor: PALETTE.destructiveBg,
+    minWidth: 46,
+    minHeight: 46,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    borderRadius: RADIUS.md,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
+    borderColor: PALETTE.destructiveBorder,
   },
   textInput: {
-    backgroundColor: PALETTE.editorialSurface,
-    borderRadius: 12,
+    backgroundColor: PALETTE.surface,
+    borderRadius: RADIUS.md,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: SPACING.md,
     color: PALETTE.textPrimary,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
   },
   textArea: {
     height: 84,

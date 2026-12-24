@@ -16,8 +16,8 @@ const CLIP_START_SECONDS = 8;
 const CLIP_END_SECONDS = 20;
 
 /**
- * Top-half bounded Spotify Canvas looping video snippet rendered cleanly behind the
- * album cover and fading seamlessly into solid Obsidian right at the song title row.
+ * Top-half bounded Canvas looping video snippet rendered cleanly behind the
+ * album cover and fading seamlessly into base canvas right at the song title row.
  */
 export const CanvasVideoBackdrop: React.FC<CanvasVideoBackdropProps> = ({
   videoUrl,
@@ -96,15 +96,14 @@ export const CanvasVideoBackdrop: React.FC<CanvasVideoBackdropProps> = ({
 
   return (
     <View style={[styles.canvasRegion, { height }]} pointerEvents="none">
-      {/* Rich blurred album artwork glow matching cover palette when no video plays */}
       <Image
         source={{ uri: fallbackArtwork, cache: 'force-cache' }}
         style={styles.ambientArtwork}
         blurRadius={26}
         resizeMode="cover"
+        alt=""
       />
 
-      {/* Muted looping video snippet bounded strictly to the top half */}
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: videoOpacity }]}>
         <VideoView
           player={player}
@@ -115,12 +114,11 @@ export const CanvasVideoBackdrop: React.FC<CanvasVideoBackdropProps> = ({
         />
       </Animated.View>
 
-      {/* Smooth vertical fade ending at 100% Obsidian at the song title edge */}
       <LinearGradient
         colors={[
-          'rgba(9, 8, 13, 0.22)',
-          'rgba(9, 8, 13, 0.44)',
-          'rgba(9, 8, 13, 0.84)',
+          'rgba(11, 13, 16, 0.22)',
+          'rgba(11, 13, 16, 0.46)',
+          'rgba(11, 13, 16, 0.86)',
           PALETTE.base,
         ]}
         locations={[0, 0.45, 0.82, 1]}
@@ -149,6 +147,6 @@ const styles = StyleSheet.create({
     left: 0,
     width: '100%',
     height: '100%',
-    opacity: 0.86,
+    opacity: 0.82,
   },
 });

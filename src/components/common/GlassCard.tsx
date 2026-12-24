@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { View, StyleSheet, ViewStyle } from 'react-native';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, RADIUS } from '../../theme/colors';
 import { TactileButton } from './TactileButton';
 
 interface GlassCardProps {
@@ -35,15 +35,15 @@ export const GlassCard: React.FC<GlassCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: PALETTE.surfaceBorder,
+    borderColor: PALETTE.border,
     overflow: 'hidden',
   },
   surface: {
     backgroundColor: PALETTE.surface,
   },
   glass: {
-    backgroundColor: PALETTE.glassCard,
+    backgroundColor: PALETTE.surfaceElevated,
   },
 });

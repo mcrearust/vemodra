@@ -6,8 +6,8 @@ export { hdArtworkUrl };
 
 /**
  * React Native `Image` wrapper that upgrades YouTube artwork to its highest
- * available resolution and gracefully falls back to the original URL when the
- * video has no HD thumbnail.
+ * available resolution, gracefully falls back when HD fails, and forwards
+ * `alt` cleanly to accessibility props.
  */
 type AnySource = ImageSourcePropType | null | undefined;
 
@@ -24,7 +24,14 @@ function toUri(source: AnySource): string | undefined {
   return typeof uri === 'string' ? uri : undefined;
 }
 
-export default function ArtworkImage({ source, onError, ...rest }: ImageProps) {
+export default function ArtworkImage({
+  source,
+  onError,
+  alt,
+  accessible,
+  accessibilityLabel,
+  ...rest
+}: ImageProps) {
   const originalUri = useMemo(() => toUri(source), [source]);
   const hdUri = useMemo(() => hdArtworkUrl(originalUri), [originalUri]);
   const fallbackUri = useMemo(() => {
@@ -44,8 +51,6 @@ export default function ArtworkImage({ source, onError, ...rest }: ImageProps) {
       return failed ? fallbackUri : hdUri;
     }
 
-    // Source already points at maxres (e.g. fresh catalog data): downgrade
-    // only after it fails.
     if (hdUri && hdUri === originalUri && failed && fallbackUri) {
       return fallbackUri;
     }
@@ -77,9 +82,16 @@ export default function ArtworkImage({ source, onError, ...rest }: ImageProps) {
       }
     : source;
 
+  const isDecorative = alt === '';
+  const resolvedAccessible = accessible ?? (isDecorative ? false : Boolean(alt || accessibilityLabel));
+  const resolvedLabel = accessibilityLabel ?? (isDecorative ? undefined : alt);
+
   return (
     <Image
       {...rest}
+      alt={alt}
+      accessible={resolvedAccessible}
+      accessibilityLabel={resolvedLabel}
       source={resolvedSource as ImageSourcePropType}
       onError={handleError}
     />

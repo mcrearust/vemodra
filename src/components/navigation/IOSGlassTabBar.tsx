@@ -1,330 +1,423 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  Dimensions,
   Animated,
+  Dimensions,
   Platform,
+  AccessibilityInfo,
   PanResponder,
 } from 'react-native';
 import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { Home, Search, ListMusic, User } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { PALETTE } from '../../theme/colors';
+import { Home, Search, ListMusic, User } from 'lucide-react-native';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const BAR_SIDE_MARGIN = 16;
 const INNER_PADDING = 5;
 const NUM_TABS = 4;
-const DEFAULT_BAR_LEFT = 16;
 
-const ACTIVE_COLOR = '#FFFFFF';
-const INACTIVE_COLOR = '#D4D4D8';
+const ICONS = [Home, Search, ListMusic, User];
+const LABELS = ['Beranda', 'Cari', 'Koleksi', 'Profil'];
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, value));
 
 /**
- * Floating iOS 27-style translucent Liquid Glass bottom bar using native BlurView
- * refraction, specular rim highlights, and an elastic sliding glass droplet pill.
+ * Interactive draggable iOS Liquid Glass bottom dock.
+ * Users can tap any tab OR press-and-drag the frosted glass pill across the
+ * dock; while scrubbing, a subtle radiant RGB chromatic dispersion blooms on
+ * the glass rim and fades smoothly back to pure liquid glass on release.
  */
 export const IOSGlassTabBar: React.FC<BottomTabBarProps> = ({
   state,
   navigation,
 }) => {
-  const icons = [Home, Search, ListMusic, User];
-  const labels = ['Beranda', 'Cari', 'Koleksi', 'Profil'];
+  const insets = useSafeAreaInsets();
+  const bottomOffset = Math.max(insets.bottom, 12) + 4;
 
-  const [barWidth, setBarWidth] = useState<number>(SCREEN_WIDTH - DEFAULT_BAR_LEFT * 2);
-  const [activeHoverIndex, setActiveHoverIndex] = useState<number | null>(null);
-
+  const [barWidth, setBarWidth] = useState(SCREEN_WIDTH - BAR_SIDE_MARGIN * 2);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const usableWidth = Math.max(0, barWidth - INNER_PADDING * 2);
   const tabWidth = usableWidth > 0 ? usableWidth / NUM_TABS : (SCREEN_WIDTH - 42) / NUM_TABS;
 
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
+  const shellRef = useRef<React.ComponentRef<typeof View>>(null);
+  const shellPageXRef = useRef(BAR_SIDE_MARGIN);
+  const stateIndexRef = useRef(state.index);
+  const tabWidthRef = useRef(tabWidth);
+  const routesRef = useRef(state.routes);
   const navigationRef = useRef(navigation);
+  const reduceMotionRef = useRef(false);
+
+  const isDraggingRef = useRef(false);
+  const isScrubbingRef = useRef(false);
+  const startTouchXRef = useRef(0);
+  const currentDragXRef = useRef(state.index * tabWidth);
+
+  stateIndexRef.current = state.index;
+  tabWidthRef.current = tabWidth;
+  routesRef.current = state.routes;
   navigationRef.current = navigation;
 
-  const tabWidthRef = useRef(tabWidth);
-  tabWidthRef.current = tabWidth;
+  const translateX = useRef(new Animated.Value(state.index * tabWidth)).current;
+  const dropletScaleX = useRef(new Animated.Value(1)).current;
+  const dropletScaleY = useRef(new Animated.Value(1)).current;
+  const rgbGlowOpacity = useRef(new Animated.Value(0)).current;
 
-  const indicatorAnim = useRef(new Animated.Value(state.index * tabWidth)).current;
-  const pillScaleX = useRef(new Animated.Value(1)).current;
-  const pillScaleY = useRef(new Animated.Value(1)).current;
-  const isInteracting = useRef(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => {});
+  }, []);
 
-  const animatePillMove = (targetIdx: number, stretch: boolean) => {
-    const currentTabW = tabWidthRef.current > 0 ? tabWidthRef.current : (SCREEN_WIDTH - 42) / NUM_TABS;
+  const showRgbGlow = () => {
+    isScrubbingRef.current = true;
+    setIsScrubbing(true);
+    rgbGlowOpacity.stopAnimation();
+    dropletScaleX.stopAnimation();
+    dropletScaleY.stopAnimation();
 
-    if (stretch) {
-      Animated.parallel([
-        Animated.spring(indicatorAnim, {
-          toValue: targetIdx * currentTabW,
-          useNativeDriver: true,
-          damping: 16,
-          stiffness: 195,
-          mass: 0.72,
-        }),
-        Animated.sequence([
-          Animated.parallel([
-            Animated.spring(pillScaleX, {
-              toValue: 1.1,
-              useNativeDriver: true,
-              damping: 14,
-              stiffness: 260,
-            }),
-            Animated.spring(pillScaleY, {
-              toValue: 0.93,
-              useNativeDriver: true,
-              damping: 14,
-              stiffness: 260,
-            }),
-          ]),
-          Animated.parallel([
-            Animated.spring(pillScaleX, {
-              toValue: 1,
-              useNativeDriver: true,
-              damping: 13,
-              stiffness: 185,
-            }),
-            Animated.spring(pillScaleY, {
-              toValue: 1,
-              useNativeDriver: true,
-              damping: 13,
-              stiffness: 185,
-            }),
-          ]),
-        ]),
-      ]).start();
-    } else {
-      Animated.spring(indicatorAnim, {
-        toValue: targetIdx * currentTabW,
-        useNativeDriver: true,
-        damping: 17,
-        stiffness: 190,
-        mass: 0.75,
-      }).start();
+    if (reduceMotionRef.current) {
+      rgbGlowOpacity.setValue(0.8);
+      return;
     }
+
+    Animated.timing(rgbGlowOpacity, {
+      toValue: 1,
+      duration: 130,
+      useNativeDriver: true,
+    }).start();
+    Animated.spring(dropletScaleX, {
+      toValue: 1.06,
+      useNativeDriver: true,
+      damping: 15,
+      stiffness: 260,
+    }).start();
+    Animated.spring(dropletScaleY, {
+      toValue: 1.1,
+      useNativeDriver: true,
+      damping: 15,
+      stiffness: 260,
+    }).start();
+  };
+
+  const hideRgbGlow = () => {
+    rgbGlowOpacity.stopAnimation();
+    dropletScaleX.stopAnimation();
+    dropletScaleY.stopAnimation();
+
+    if (reduceMotionRef.current) {
+      rgbGlowOpacity.setValue(0);
+      dropletScaleX.setValue(1);
+      dropletScaleY.setValue(1);
+      isScrubbingRef.current = false;
+      setIsScrubbing(false);
+      return;
+    }
+
+    Animated.timing(rgbGlowOpacity, {
+      toValue: 0,
+      duration: 220,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && !isDraggingRef.current) {
+        isScrubbingRef.current = false;
+        setIsScrubbing(false);
+      }
+    });
+    Animated.spring(dropletScaleX, {
+      toValue: 1,
+      useNativeDriver: true,
+      damping: 16,
+      stiffness: 240,
+    }).start();
+    Animated.spring(dropletScaleY, {
+      toValue: 1,
+      useNativeDriver: true,
+      damping: 16,
+      stiffness: 240,
+    }).start();
+  };
+
+  const measureShell = () => {
+    shellRef.current?.measureInWindow((x: number) => {
+      if (typeof x === 'number' && !Number.isNaN(x)) {
+        shellPageXRef.current = x;
+      }
+    });
   };
 
   useEffect(() => {
-    if (!isInteracting.current && tabWidth > 0) {
-      animatePillMove(state.index, false);
+    if (isDraggingRef.current) return;
+    if (isScrubbingRef.current) {
+      hideRgbGlow();
     }
-  }, [state.index, tabWidth]);
+    const targetX = state.index * tabWidth;
+    currentDragXRef.current = targetX;
+    if (reduceMotionRef.current) {
+      translateX.setValue(targetX);
+      return;
+    }
+    Animated.spring(translateX, {
+      toValue: targetX,
+      useNativeDriver: true,
+      damping: 19,
+      stiffness: 230,
+      mass: 0.72,
+    }).start();
+  }, [state.index, tabWidth, translateX]);
 
-  const getTabIndex = (screenX: number): number => {
-    const currentTabW = tabWidthRef.current > 0 ? tabWidthRef.current : (SCREEN_WIDTH - 42) / NUM_TABS;
-    const leftEdge = DEFAULT_BAR_LEFT + INNER_PADDING;
-    const localX = screenX - leftEdge;
-    const idx = Math.floor(localX / currentTabW);
-    return Math.max(0, Math.min(NUM_TABS - 1, idx));
+  const navigateToIndex = (targetIndex: number) => {
+    const routes = routesRef.current;
+    const nav = navigationRef.current;
+    const safeIdx = clamp(targetIndex, 0, routes.length - 1);
+    const route = routes[safeIdx];
+    if (!route) return;
+    const event = nav.emit({
+      type: 'tabPress',
+      target: route.key,
+      canPreventDefault: true,
+    });
+    if (safeIdx !== stateIndexRef.current && !event.defaultPrevented) {
+      nav.navigate(route.name);
+    }
   };
 
-  const getPillPosition = (screenX: number): number => {
-    const currentTabW = tabWidthRef.current > 0 ? tabWidthRef.current : (SCREEN_WIDTH - 42) / NUM_TABS;
-    const leftEdge = DEFAULT_BAR_LEFT + INNER_PADDING;
-    const localX = screenX - leftEdge;
-    const targetPos = localX - currentTabW / 2;
-    const maxPos = (NUM_TABS - 1) * currentTabW;
-    return Math.max(0, Math.min(maxPos, targetPos));
+  const snapDropletToIndex = (targetIndex: number) => {
+    const tw = tabWidthRef.current;
+    const targetX = targetIndex * tw;
+    currentDragXRef.current = targetX;
+
+    // Run independently so a tab-change translateX spring cannot cancel rgbGlowOpacity
+    hideRgbGlow();
+
+    if (reduceMotionRef.current) {
+      translateX.setValue(targetX);
+      return;
+    }
+
+    Animated.spring(translateX, {
+      toValue: targetX,
+      useNativeDriver: true,
+      damping: 17,
+      stiffness: 220,
+      mass: 0.74,
+    }).start();
   };
 
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponderCapture: () => true,
-
-      onPanResponderGrant: (evt, gestureState) => {
-        isInteracting.current = true;
-
-        Animated.parallel([
-          Animated.spring(pillScaleX, {
-            toValue: 1.08,
-            useNativeDriver: true,
-            damping: 14,
-            stiffness: 240,
-          }),
-          Animated.spring(pillScaleY, {
-            toValue: 0.94,
-            useNativeDriver: true,
-            damping: 14,
-            stiffness: 240,
-          }),
-        ]).start();
-
-        const screenX = evt.nativeEvent.pageX || gestureState.x0;
-        const targetIdx = getTabIndex(screenX);
-        setActiveHoverIndex(targetIdx);
-
-        const currentTabW = tabWidthRef.current > 0 ? tabWidthRef.current : (SCREEN_WIDTH - 42) / NUM_TABS;
-        Animated.spring(indicatorAnim, {
-          toValue: targetIdx * currentTabW,
-          useNativeDriver: true,
-          damping: 16,
-          stiffness: 205,
-        }).start();
+      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (evt) => {
+        measureShell();
+        isDraggingRef.current = false;
+        startTouchXRef.current = evt.nativeEvent.pageX;
+        currentDragXRef.current = stateIndexRef.current * tabWidthRef.current;
       },
+      onPanResponderMove: (evt) => {
+        const tw = tabWidthRef.current;
+        if (tw <= 0) return;
 
-      onPanResponderMove: (evt, gestureState) => {
-        const screenX =
-          gestureState.moveX > 0
-            ? gestureState.moveX
-            : evt.nativeEvent.pageX || gestureState.x0 + gestureState.dx;
+        const pageX = evt.nativeEvent.pageX;
+        const delta = Math.abs(pageX - startTouchXRef.current);
 
-        const targetPillX = getPillPosition(screenX);
-        indicatorAnim.setValue(targetPillX);
-
-        const currentHoverIdx = getTabIndex(screenX);
-        setActiveHoverIndex(currentHoverIdx);
-      },
-
-      onPanResponderRelease: (evt, gestureState) => {
-        isInteracting.current = false;
-
-        const screenX =
-          gestureState.moveX > 0
-            ? gestureState.moveX
-            : evt.nativeEvent.pageX || gestureState.x0 + gestureState.dx;
-
-        const finalIndex = getTabIndex(screenX);
-        setActiveHoverIndex(null);
-
-        animatePillMove(finalIndex, true);
-
-        const currentState = stateRef.current;
-        const currentNav = navigationRef.current;
-        const targetRoute = currentState.routes[finalIndex];
-
-        if (targetRoute) {
-          const isFocused = currentState.index === finalIndex;
-          const event = currentNav.emit({
-            type: 'tabPress',
-            target: targetRoute.key,
-            canPreventDefault: true,
-          });
-
-          if (!isFocused && !event.defaultPrevented) {
-            currentNav.navigate(targetRoute.name);
-          }
+        if (!isDraggingRef.current && delta < 6) {
+          return;
         }
-      },
 
+        if (!isDraggingRef.current) {
+          isDraggingRef.current = true;
+          showRgbGlow();
+        }
+
+        const maxX = tw * (NUM_TABS - 1);
+        const rawX = pageX - shellPageXRef.current - INNER_PADDING - tw / 2;
+
+        // Gentle rubber-band damping past the dock edges
+        let visualX = rawX;
+        if (rawX < 0) {
+          visualX = rawX * 0.22;
+        } else if (rawX > maxX) {
+          visualX = maxX + (rawX - maxX) * 0.22;
+        }
+
+        const clampedX = clamp(rawX, 0, maxX);
+        currentDragXRef.current = clampedX;
+        translateX.setValue(visualX);
+
+        const nextHover = clamp(Math.round(clampedX / tw), 0, NUM_TABS - 1);
+        setHoveredIndex((prev) => (prev === nextHover ? prev : nextHover));
+      },
+      onPanResponderRelease: (evt) => {
+        const tw = tabWidthRef.current;
+        if (tw <= 0) {
+          isDraggingRef.current = false;
+          setHoveredIndex(null);
+          return;
+        }
+
+        const wasDragging = isDraggingRef.current;
+        isDraggingRef.current = false;
+        setHoveredIndex(null);
+
+        if (!wasDragging) {
+          const relX = evt.nativeEvent.pageX - shellPageXRef.current - INNER_PADDING;
+          const tappedIdx = clamp(Math.floor(relX / tw), 0, NUM_TABS - 1);
+          snapDropletToIndex(tappedIdx);
+          navigateToIndex(tappedIdx);
+          return;
+        }
+
+        const targetIndex = clamp(Math.round(currentDragXRef.current / tw), 0, NUM_TABS - 1);
+        snapDropletToIndex(targetIndex);
+        navigateToIndex(targetIndex);
+      },
       onPanResponderTerminate: () => {
-        isInteracting.current = false;
-        setActiveHoverIndex(null);
-        animatePillMove(stateRef.current.index, true);
+        isDraggingRef.current = false;
+        setHoveredIndex(null);
+        snapDropletToIndex(stateIndexRef.current);
       },
     })
   ).current;
 
+  const activeHighlightIndex = hoveredIndex !== null ? hoveredIndex : state.index;
+
   return (
-    <View style={styles.floatingContainer} pointerEvents="box-none">
+    <View
+      style={[styles.floatingContainer, { bottom: bottomOffset }]}
+      pointerEvents="box-none"
+    >
       <View
+        ref={shellRef}
         style={styles.glassOuterShell}
+        accessibilityRole="tablist"
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           if (w > 0 && Math.abs(w - barWidth) > 1) {
             setBarWidth(w);
           }
+          measureShell();
         }}
         {...panResponder.panHandlers}
       >
         <BlurView
-          intensity={58}
+          intensity={Platform.OS === 'android' ? 64 : 76}
+          blurMethod="dimezisBlurViewSdk31Plus"
+          blurReductionFactor={3}
           tint="dark"
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
 
-        {/* Frosted glass tint tuned for Android & iOS so scrolling cards underneath do not clash sharply */}
         <LinearGradient
           colors={
             Platform.OS === 'android'
-              ? [
-                  'rgba(32, 30, 42, 0.90)',
-                  'rgba(20, 19, 28, 0.94)',
-                  'rgba(12, 11, 18, 0.97)',
-                ]
-              : [
-                  'rgba(255, 255, 255, 0.20)',
-                  'rgba(30, 28, 38, 0.56)',
-                  'rgba(14, 13, 20, 0.68)',
-                ]
+              ? ['rgba(30, 38, 50, 0.48)', 'rgba(11, 15, 22, 0.64)']
+              : ['rgba(44, 54, 68, 0.40)', 'rgba(11, 15, 22, 0.58)']
           }
-          locations={[0, 0.45, 1]}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
         />
 
-        {/* Top specular glass rim line */}
+        {/* Liquid glass rim highlights */}
         <View style={styles.topSpecularLine} pointerEvents="none" />
+        <View style={styles.bottomRefractiveLine} pointerEvents="none" />
 
-        {/* Sliding Translucent Liquid Droplet Pill */}
         {tabWidth > 0 && (
           <Animated.View
             pointerEvents="none"
             style={[
-              styles.activePill,
+              styles.activeDroplet,
               {
                 width: tabWidth,
                 transform: [
-                  { translateX: indicatorAnim },
-                  { scaleX: pillScaleX },
-                  { scaleY: pillScaleY },
+                  { translateX },
+                  { scaleX: dropletScaleX },
+                  { scaleY: dropletScaleY },
                 ],
               },
             ]}
           >
+            {/* Resting iOS Liquid Glass frost */}
             <LinearGradient
-              colors={['rgba(255, 255, 255, 0.34)', 'rgba(255, 255, 255, 0.14)']}
+              colors={[
+                'rgba(255, 255, 255, 0.24)',
+                'rgba(205, 220, 238, 0.10)',
+                'rgba(255, 255, 255, 0.15)',
+              ]}
               start={{ x: 0.5, y: 0 }}
               end={{ x: 0.5, y: 1 }}
-              style={styles.pillSheen}
+              style={StyleSheet.absoluteFill}
             />
+
+            {/* Top inner crescent reflection */}
+            <View style={styles.dropletSpecularArc} />
+
+            {/* Subtle radiant RGB chromatic dispersion mounted only while scrubbing */}
+            {isScrubbing && (
+              <Animated.View
+                style={[
+                  styles.rgbOverlay,
+                  { opacity: rgbGlowOpacity },
+                ]}
+                pointerEvents="none"
+              >
+                <LinearGradient
+                  colors={[
+                    'rgba(86, 224, 255, 0.36)',
+                    'rgba(148, 132, 255, 0.30)',
+                    'rgba(255, 118, 198, 0.34)',
+                    'rgba(242, 245, 248, 0.28)',
+                  ]}
+                  start={{ x: 0, y: 0.2 }}
+                  end={{ x: 1, y: 0.8 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View style={styles.rgbPrismBorder} />
+              </Animated.View>
+            )}
           </Animated.View>
         )}
 
         <View style={styles.tabsRow} pointerEvents="none">
           {state.routes.map((route, index) => {
-            const isSelected =
-              activeHoverIndex !== null
-                ? activeHoverIndex === index
-                : state.index === index;
-            const IconComponent = icons[index] || Home;
-            const label = labels[index] || route.name;
+            const isHighlighted = activeHighlightIndex === index;
+            const IconComponent = ICONS[index] || Home;
+            const label = LABELS[index] || route.name;
 
             return (
               <View
                 key={route.key}
-                style={styles.tabItem}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: state.index === index }}
                 accessibilityLabel={label}
+                style={styles.tabItem}
               >
-                <View style={[styles.iconWrapper, isSelected && styles.iconWrapperActive]}>
-                  <IconComponent
-                    size={20}
-                    color={isSelected ? ACTIVE_COLOR : INACTIVE_COLOR}
-                    strokeWidth={isSelected ? 2.4 : 1.85}
-                  />
-                </View>
-
+                <IconComponent
+                  size={19}
+                  color={isHighlighted ? '#FFFFFF' : 'rgba(218, 226, 235, 0.62)'}
+                  strokeWidth={isHighlighted ? 2.25 : 1.75}
+                />
                 <Text
                   style={[
                     styles.tabLabel,
-                    isSelected && styles.tabLabelActive,
+                    isHighlighted && styles.tabLabelActive,
                   ]}
                   numberOfLines={1}
                 >
                   {label}
                 </Text>
-
-                {isSelected && <View style={styles.activeAccentTick} />}
               </View>
             );
           })}
@@ -337,9 +430,8 @@ export const IOSGlassTabBar: React.FC<BottomTabBarProps> = ({
 const styles = StyleSheet.create({
   floatingContainer: {
     position: 'absolute',
-    bottom: Platform.OS === 'ios' ? 24 : 16,
-    left: DEFAULT_BAR_LEFT,
-    right: DEFAULT_BAR_LEFT,
+    left: BAR_SIDE_MARGIN,
+    right: BAR_SIDE_MARGIN,
     alignItems: 'center',
     zIndex: 99,
   },
@@ -348,81 +440,87 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 32,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.30)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
     paddingHorizontal: INNER_PADDING,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: Platform.OS === 'android' ? 'rgba(18, 17, 24, 0.92)' : 'rgba(20, 19, 26, 0.42)',
+    backgroundColor: 'rgba(15, 20, 28, 0.56)',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.48,
     shadowRadius: 22,
     elevation: 16,
   },
   topSpecularLine: {
     position: 'absolute',
     top: 0,
-    left: 22,
-    right: 22,
+    left: 26,
+    right: 26,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+    backgroundColor: 'rgba(255, 255, 255, 0.48)',
   },
-  activePill: {
+  bottomRefractiveLine: {
+    position: 'absolute',
+    bottom: 0,
+    left: 30,
+    right: 30,
+    height: 1,
+    backgroundColor: 'rgba(143, 168, 194, 0.24)',
+  },
+  activeDroplet: {
     position: 'absolute',
     left: INNER_PADDING,
     top: 5,
     bottom: 5,
-    height: 54,
-    borderRadius: 27,
+    borderRadius: RADIUS.full,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.45)',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderColor: 'rgba(255, 255, 255, 0.44)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
   },
-  pillSheen: {
-    flex: 1,
-    borderRadius: 27,
+  dropletSpecularArc: {
+    position: 'absolute',
+    top: 1,
+    left: 14,
+    right: 14,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+  },
+  rgbOverlay: {
+    ...StyleSheet.absoluteFill,
+  },
+  rgbPrismBorder: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: RADIUS.full,
+    borderWidth: 1.25,
+    borderColor: 'rgba(182, 224, 255, 0.72)',
   },
   tabsRow: {
     flexDirection: 'row',
     width: '100%',
     height: '100%',
     alignItems: 'center',
-    justifyContent: 'space-between',
   },
   tabItem: {
     flex: 1,
     height: '100%',
-    minHeight: 44,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
-  },
-  iconWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconWrapperActive: {
-    transform: [{ scale: 1.07 }],
+    paddingVertical: SPACING.xs,
   },
   tabLabel: {
     fontSize: 10.5,
-    fontWeight: '600',
-    color: INACTIVE_COLOR,
-    marginTop: 3,
-    letterSpacing: -0.2,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: 'rgba(218, 226, 235, 0.62)',
+    marginTop: 2,
   },
   tabLabelActive: {
-    color: ACTIVE_COLOR,
-    fontWeight: '800',
-  },
-  activeAccentTick: {
-    width: 12,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: PALETTE.coralAccent,
-    marginTop: 2,
+    color: '#FFFFFF',
+    fontWeight: TYPE_WEIGHT.bold,
   },
 });

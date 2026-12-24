@@ -40,6 +40,10 @@ let globalQueue: Track[] = [];
 let globalPlayContext: PlayContext = 'catalog';
 let globalIsLiked = false;
 let globalIsPlaying = false;
+let globalDesiredPlaying = false;
+let globalPlayStartGraceUntil = 0;
+let globalPauseGraceUntil = 0;
+let globalTrackLoadCancelled = false;
 let globalIsLoadingTrack = false;
 let globalPlaybackFailed = false;
 let globalPosition = 0;
@@ -82,14 +86,60 @@ export const usePlaybackPosition = () => {
 PlayerManager.setOnStatusUpdate((status) => {
   const prevLoading = globalIsLoadingTrack;
   const prevPlaying = globalIsPlaying;
+  const now = Date.now();
 
-  if (status.isPlaying || status.position > 0 || !status.isBuffering) {
+  if (status.failed) {
     globalIsLoadingTrack = false;
+    globalDesiredPlaying = false;
+    globalIsPlaying = false;
+    globalPlaybackFailed = true;
+    globalPlayStartGraceUntil = 0;
+    globalPauseGraceUntil = 0;
+    globalPosition = 0;
+    globalDuration = status.duration;
+    notifyPosition();
+    if (prevPlaying !== globalIsPlaying || prevLoading !== globalIsLoadingTrack) {
+      notify();
+    }
+    return;
   }
 
-  // While a freshly requested track is still buffering, keep the optimistic
-  // "playing" state so the UI never flashes "Dijeda" / a pause icon on start.
-  globalIsPlaying = status.isPlaying || (Boolean(status.isBuffering) && globalIsLoadingTrack);
+  if (!globalDesiredPlaying && now < globalPauseGraceUntil) {
+    if (status.isPlaying || status.playWhenReady === true) {
+      return;
+    }
+    globalPauseGraceUntil = 0;
+  }
+
+  if (status.isPlaying) {
+    globalIsLoadingTrack = false;
+    globalDesiredPlaying = true;
+    globalIsPlaying = true;
+    globalPlayStartGraceUntil = 0;
+  } else if (status.playWhenReady === true && !status.isSuppressed) {
+    // Keep playing state while ExoPlayer buffers under active play intent
+    globalDesiredPlaying = true;
+    globalIsPlaying = true;
+  } else if (status.playWhenReady === false || status.isSuppressed) {
+    if (globalDesiredPlaying && now < globalPlayStartGraceUntil) {
+      return;
+    }
+    globalIsLoadingTrack = false;
+    globalDesiredPlaying = false;
+    globalIsPlaying = false;
+  } else {
+    if (
+      globalDesiredPlaying &&
+      (globalIsLoadingTrack || status.isBuffering || now < globalPlayStartGraceUntil)
+    ) {
+      globalIsPlaying = true;
+    } else {
+      globalIsLoadingTrack = false;
+      globalDesiredPlaying = false;
+      globalIsPlaying = false;
+    }
+  }
+
   globalPosition = status.position;
   globalDuration = status.duration;
 
@@ -103,6 +153,13 @@ PlayerManager.setOnStatusUpdate((status) => {
 });
 
 const fetchFreshRandomPool = async (): Promise<Track[]> => {
+  try {
+    const genZPool = await MusicSearchService.getGenZAutoplayPool();
+    if (Array.isArray(genZPool) && genZPool.length > 0) {
+      return genZPool;
+    }
+  } catch {}
+
   const [trending, fresh] = await Promise.all([
     MusicSearchService.getTrendingTracks().catch(() => []),
     MusicSearchService.getNewReleaseTracks().catch(() => []),
@@ -204,6 +261,22 @@ const autoAdvancePlayback = async () => {
 
   // 3. Pure Non-Repeating Random Shuffle (Catalog / Search / Recommendations / End of shuffled collection)
   try {
+    const freshPool = await fetchFreshRandomPool();
+    const unplayedFresh = freshPool.filter(
+      (t) => t.id !== globalCurrentTrack?.id && !sessionPlayedIds.has(t.id)
+    );
+
+    if (
+      unplayedFresh.length > 0 &&
+      (globalPlayContext === 'catalog' || globalQueue.length <= 1 || isCollectionContext)
+    ) {
+      const picked = pickRandomTrack(unplayedFresh);
+      if (picked) {
+        await playTrackInternal(picked, freshPool, 'catalog', true);
+        return;
+      }
+    }
+
     const unplayedInQueue = globalQueue.filter(
       (t) => t.id !== globalCurrentTrack?.id && !sessionPlayedIds.has(t.id)
     );
@@ -215,12 +288,6 @@ const autoAdvancePlayback = async () => {
         return;
       }
     }
-
-    // Queue exhausted: fetch fresh recommendations & new releases not yet played this session
-    const freshPool = await fetchFreshRandomPool();
-    const unplayedFresh = freshPool.filter(
-      (t) => t.id !== globalCurrentTrack?.id && !sessionPlayedIds.has(t.id)
-    );
 
     if (unplayedFresh.length > 0) {
       const picked = pickRandomTrack(unplayedFresh);
@@ -257,7 +324,8 @@ const playTrackInternal = async (
   queue?: Track[],
   context: PlayContext = 'catalog',
   pushPreviousToHistory: boolean = false,
-  isRetry: boolean = false
+  isRetry: boolean = false,
+  startPositionSec: number = 0
 ) => {
   if (pushPreviousToHistory && globalCurrentTrack && globalCurrentTrack.id !== track.id) {
     playbackHistoryStack.push(globalCurrentTrack);
@@ -273,18 +341,30 @@ const playTrackInternal = async (
     }
   }
 
+  const safeStartPos = startPositionSec > 0.5 ? startPositionSec : 0;
+
   globalCurrentTrack = track;
+  globalDesiredPlaying = true;
   globalIsPlaying = true;
   globalIsLoadingTrack = true;
   globalPlaybackFailed = false;
-  globalPosition = 0;
+  globalTrackLoadCancelled = false;
+  globalPauseGraceUntil = 0;
+  globalPlayStartGraceUntil = Date.now() + 3000;
+  globalPosition = safeStartPos;
   globalDuration = track.duration || 0;
   globalPlayContext = context;
   if (queue && queue.length > 0) {
     globalQueue = queue;
   }
   notify();
-  await PlayerManager.playTrack(track, queue || globalQueue, isRetry);
+
+  // Warm the curated Gen Z pool in memory before the current track ends.
+  if (!isRetry) {
+    void MusicSearchService.getGenZAutoplayPool().catch(() => {});
+  }
+
+  await PlayerManager.playTrack(track, queue || globalQueue, isRetry, safeStartPos);
 };
 
 const skipPreviousInternal = async () => {
@@ -332,8 +412,12 @@ PlayerManager.setOnPlaybackError(({ track, reason }) => {
   if (attempts < MAX_PLAYBACK_RETRIES) {
     playbackRetryCounts.set(id, attempts + 1);
     globalIsLoadingTrack = true;
+    const resumePos =
+      globalPosition > 2 && (globalDuration <= 0 || globalPosition < globalDuration - 5)
+        ? globalPosition
+        : 0;
     notify();
-    playTrackInternal(target, globalQueue, globalPlayContext, false, true).catch(
+    playTrackInternal(target, globalQueue, globalPlayContext, false, true, resumePos).catch(
       () => {}
     );
     return;
@@ -351,8 +435,11 @@ PlayerManager.setOnPlaybackError(({ track, reason }) => {
   // Give up on this attempt, but keep the track selected. The next play tap
   // re-resolves the URL from scratch (see togglePlayPause / playTrack).
   globalPlaybackFailed = true;
+  globalDesiredPlaying = false;
   globalIsPlaying = false;
   globalIsLoadingTrack = false;
+  globalPlayStartGraceUntil = 0;
+  globalPauseGraceUntil = 0;
   notify();
 });
 
@@ -391,10 +478,11 @@ export const usePlayerStore = (): PlayerStoreState => {
   }, []);
 
   const togglePlayPause = useCallback(async () => {
-    // A failed stream leaves the native player in an error state; resuming it
-    // does nothing. Re-play the track instead so a fresh URL is extracted.
-    if (globalPlaybackFailed && globalCurrentTrack) {
+    // A failed or cancelled track load leaves the native player without the
+    // requested track; re-play instead of calling resume on a stale item.
+    if ((globalPlaybackFailed || globalTrackLoadCancelled) && globalCurrentTrack) {
       globalPlaybackFailed = false;
+      globalTrackLoadCancelled = false;
       await playTrackInternal(
         globalCurrentTrack,
         globalQueue,
@@ -405,9 +493,21 @@ export const usePlayerStore = (): PlayerStoreState => {
       return;
     }
 
-    globalIsLoadingTrack = false;
+    const wasLoading = globalIsLoadingTrack;
     const nextState = !globalIsPlaying;
+    globalIsLoadingTrack = false;
+    globalDesiredPlaying = nextState;
     globalIsPlaying = nextState;
+    if (nextState) {
+      globalPauseGraceUntil = 0;
+      globalPlayStartGraceUntil = Date.now() + 1000;
+    } else {
+      globalPlayStartGraceUntil = 0;
+      globalPauseGraceUntil = Date.now() + 700;
+      if (wasLoading) {
+        globalTrackLoadCancelled = true;
+      }
+    }
     notify();
     await PlayerManager.togglePlayPause(!nextState);
   }, []);
@@ -466,8 +566,12 @@ export const usePlayerStore = (): PlayerStoreState => {
   }, []);
 
   const dismissPlayer = useCallback(async () => {
+    globalDesiredPlaying = false;
     globalIsPlaying = false;
     globalIsLoadingTrack = false;
+    globalPlayStartGraceUntil = 0;
+    globalPauseGraceUntil = 0;
+    globalTrackLoadCancelled = false;
     globalCurrentTrack = null;
     globalIsModalVisible = false;
     notify();

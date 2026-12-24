@@ -1,5 +1,12 @@
 import { NativeModules, Platform } from 'react-native';
 import { Track } from '../../types/music';
+import {
+  innerTubeArtist,
+  innerTubePlaylist,
+  innerTubeSearch,
+  innerTubeSongs,
+  innerTubeTrending,
+} from './youtubeInnerTubeClient';
 
 export interface AlbumItem {
   id: string;
@@ -140,32 +147,36 @@ function normalizeTracks(raw: any, fallback?: { artist?: string; album?: string;
 }
 
 async function nativeSearch(query: string): Promise<{ tracks: Track[]; albums: AlbumItem[]; artists: ArtistItem[] }> {
-  if (!NativeCatalog?.search) return { tracks: [], albums: [], artists: [] };
-  const raw = await withTimeout<any>(NativeCatalog.search(query), NATIVE_TIMEOUT_MS, 'catalog-search');
-  return {
-    tracks: normalizeTracks(raw?.tracks),
-    albums: Array.isArray(raw?.albums) ? raw.albums : [],
-    artists: Array.isArray(raw?.artists) ? raw.artists : [],
-  };
+  if (NativeCatalog?.search) {
+    const raw = await withTimeout<any>(NativeCatalog.search(query), NATIVE_TIMEOUT_MS, 'catalog-search');
+    return {
+      tracks: normalizeTracks(raw?.tracks),
+      albums: Array.isArray(raw?.albums) ? raw.albums : [],
+      artists: Array.isArray(raw?.artists) ? raw.artists : [],
+    };
+  }
+  return innerTubeSearch(query);
 }
 
 /**
  * Lightweight song-only search (one extraction instead of songs + albums).
- * Used for artwork lookup and Spotify track mapping.
+ * Falls back to pure TypeScript InnerTube on iOS and Expo Go.
  */
 async function nativeSongs(query: string, limit: number = 10): Promise<Track[]> {
-  if (!NativeCatalog) return [];
   try {
-    if (NativeCatalog.songs) {
-      const raw = await withTimeout<any>(
-        NativeCatalog.songs(query, limit),
-        NATIVE_TIMEOUT_MS,
-        'catalog-songs'
-      );
-      return normalizeTracks(raw).slice(0, limit);
+    if (NativeCatalog) {
+      if (NativeCatalog.songs) {
+        const raw = await withTimeout<any>(
+          NativeCatalog.songs(query, limit),
+          NATIVE_TIMEOUT_MS,
+          'catalog-songs'
+        );
+        return normalizeTracks(raw).slice(0, limit);
+      }
+      const res = await nativeSearch(query);
+      return res.tracks.slice(0, limit);
     }
-    const res = await nativeSearch(query);
-    return res.tracks.slice(0, limit);
+    return await innerTubeSongs(query, limit);
   } catch {
     return [];
   }
@@ -173,6 +184,8 @@ async function nativeSongs(query: string, limit: number = 10): Promise<Track[]> 
 
 const trendingCache = { at: 0, tracks: [] as Track[] };
 const newReleaseCache = { at: 0, tracks: [] as Track[] };
+const genZPoolCache = { at: 0, tracks: [] as Track[] };
+const GENZ_CACHE_MS = 10 * 60 * 1000;
 
 const NEW_RELEASE_QUERIES = [
   'lagu baru 2026',
@@ -181,6 +194,196 @@ const NEW_RELEASE_QUERIES = [
   'fresh releases 2026',
   'lagu populer terbaru',
 ];
+
+const GENZ_INDO_QUERIES = [
+  'bernadya hindia mahalini lagu indonesia viral',
+  'juicy luicy sal priadi tulus hits galau indonesia',
+  'niki reality club pamungkas feby putri indie indonesia',
+  'lagu galau viral indonesia lyodra mahalini tiara',
+];
+
+const GENZ_GLOBAL_QUERIES = [
+  'billie eilish sza sabrina carpenter the weeknd hits',
+  'laufey keshi joji frank ocean chill rnb',
+  'olivia rodrigo gracie abrams cigarettes after sex hits',
+  'bruno mars the weeknd trending pop gen z',
+];
+
+const SPAM_TRACK_TITLE_RE =
+  /(\b1\s*hour\b|\bnonstop\b|\bfull\s*album\b|\bsped\s*up\b|\bslowed\b|\bdj\s+remix\b|\bkaraoke\b|\breaction\b|\bmedley\b|\bkompilasi\b|\bmashup\b)/i;
+
+function isQualityMusicTrack(track: Track): boolean {
+  if (!track || !track.id || !track.title) return false;
+  if (track.duration < 120 || track.duration > 420) return false;
+  if (SPAM_TRACK_TITLE_RE.test(track.title)) return false;
+  return true;
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function normalizeMatchText(value: string): string {
+  return (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function lastLrcTimestampSec(lrc: string): number {
+  const regex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  let maxSec = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(lrc)) !== null) {
+    const mins = parseInt(m[1], 10);
+    const secs = parseInt(m[2], 10);
+    let frac = 0;
+    if (m[3]) {
+      const len = m[3].length;
+      frac = parseInt(m[3], 10) / (len === 1 ? 10 : len === 2 ? 100 : 1000);
+    }
+    const total = mins * 60 + secs + frac;
+    if (total > maxSec) maxSec = total;
+  }
+  return maxSec;
+}
+
+function extractSpotifyTrackItems(items: any[]): Array<{ title: string; subtitle: string }> {
+  const out: Array<{ title: string; subtitle: string }> = [];
+  for (const entry of items) {
+    const trackObj = entry?.track || entry?.itemV2?.data || entry;
+    if (!trackObj) continue;
+    const title = String(trackObj.name || trackObj.title || '').trim();
+    if (!title) continue;
+    let subtitle = '';
+    if (Array.isArray(trackObj.artists)) {
+      subtitle = trackObj.artists
+        .map((a: any) => String(a?.name || a?.profile?.name || '').trim())
+        .filter(Boolean)
+        .join(', ');
+    } else if (Array.isArray(trackObj.artists?.items)) {
+      subtitle = trackObj.artists.items
+        .map((a: any) => String(a?.profile?.name || a?.name || '').trim())
+        .filter(Boolean)
+        .join(', ');
+    } else {
+      subtitle = String(trackObj.subtitle || trackObj.artist || '').trim();
+    }
+    out.push({ title, subtitle });
+  }
+  return out;
+}
+
+async function fetchSpotifyGuestToken(embeddedToken?: string): Promise<string | null> {
+  if (embeddedToken && embeddedToken.length > 20) return embeddedToken;
+
+  const tokenEndpoints = [
+    'https://open.spotify.com/get_access_token?reason=transport&productType=embed',
+    'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
+  ];
+  for (const url of tokenEndpoints) {
+    const data = await fetchJson(url, SPOTIFY_TIMEOUT_MS, {
+      Referer: 'https://open.spotify.com/',
+    });
+    if (typeof data?.accessToken === 'string' && data.accessToken.length > 20) {
+      return data.accessToken;
+    }
+  }
+  return null;
+}
+
+async function fetchAllSpotifyTracks(
+  playlistId: string,
+  embedTracks: Array<{ title: string; subtitle: string }>,
+  embeddedToken: string | undefined,
+  maxImport: number,
+  onProgress?: (info: { stage: string; current: number; total: number }) => void
+): Promise<Array<{ title: string; subtitle: string }>> {
+  if (embedTracks.length > 0 && embedTracks.length < 100) {
+    return embedTracks;
+  }
+
+  const accessToken = await fetchSpotifyGuestToken(embeddedToken);
+  if (!accessToken) {
+    return embedTracks;
+  }
+
+  const authHeaders = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: 'application/json',
+    Referer: 'https://open.spotify.com/',
+  };
+
+  // Try 1: Spotify Web API pagination (supports 100 items per page)
+  const restCollected: Array<{ title: string; subtitle: string }> = [];
+  let restTotal = 0;
+  let offset = 0;
+  let restWorked = false;
+  while (offset < maxImport) {
+    const pageUrl =
+      `https://api.spotify.com/v1/playlists/${playlistId}/tracks` +
+      `?offset=${offset}&limit=100&fields=items(track(name,artists(name),album(name,images),duration_ms)),next,total`;
+    const data = await fetchJson(pageUrl, SPOTIFY_TIMEOUT_MS, authHeaders);
+    if (!data || !Array.isArray(data.items)) break;
+    restWorked = true;
+    if (typeof data.total === 'number' && data.total > 0) restTotal = data.total;
+    const parsed = extractSpotifyTrackItems(data.items);
+    if (parsed.length === 0) break;
+    restCollected.push(...parsed);
+    onProgress?.({
+      stage: 'fetching',
+      current: Math.min(restCollected.length, maxImport),
+      total: restTotal ? Math.min(restTotal, maxImport) : 0,
+    });
+    if (!data.next || data.items.length < 100) break;
+    offset += 100;
+  }
+  if (restWorked && restCollected.length > embedTracks.length) {
+    return restCollected.slice(0, maxImport);
+  }
+
+  // Try 2: Pathfinder GraphQL pagination fallback
+  const pfCollected: Array<{ title: string; subtitle: string }> = [];
+  let pfTotal = 0;
+  let pfOffset = 0;
+  const playlistUri = `spotify:playlist:${playlistId}`;
+  const pfHash = '2013f9f91a9efd9bf6c18ec1b0162eb75555d9e5ff6ee8d98e7cb6c3f0bc4eb2';
+  while (pfOffset < maxImport) {
+    const vars = encodeURIComponent(
+      JSON.stringify({ uri: playlistUri, offset: pfOffset, limit: 100 })
+    );
+    const ext = encodeURIComponent(
+      JSON.stringify({ persistedQuery: { version: 1, sha256Hash: pfHash } })
+    );
+    const pfUrl =
+      `https://api-partner.spotify.com/pathfinder/v1/query` +
+      `?operationName=fetchPlaylist&variables=${vars}&extensions=${ext}`;
+    const data = await fetchJson(pfUrl, SPOTIFY_TIMEOUT_MS, authHeaders);
+    const content = data?.data?.playlistV2?.content;
+    const items = content?.items;
+    if (!Array.isArray(items) || items.length === 0) break;
+    if (typeof content?.totalCount === 'number' && content.totalCount > 0) {
+      pfTotal = content.totalCount;
+    }
+    const parsed = extractSpotifyTrackItems(items);
+    if (parsed.length === 0) break;
+    pfCollected.push(...parsed);
+    onProgress?.({
+      stage: 'fetching',
+      current: Math.min(pfCollected.length, maxImport),
+      total: pfTotal ? Math.min(pfTotal, maxImport) : 0,
+    });
+    if (items.length < 100) break;
+    pfOffset += 100;
+  }
+  if (pfCollected.length > embedTracks.length) {
+    return pfCollected.slice(0, maxImport);
+  }
+
+  return embedTracks;
+}
 
 function pickRandom<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
@@ -239,29 +442,36 @@ export const MusicSearchService = {
     title?: string,
     artist?: string
   ): Promise<{ title: string; artist: string; artwork: string; tracks: Track[] } | null> {
-    if (!NativeCatalog?.playlist) return null;
-
-    try {
-      const raw = await withTimeout<any>(
-        NativeCatalog.playlist(albumId),
-        NATIVE_TIMEOUT_MS,
-        'catalog-playlist'
-      );
-      const tracks = normalizeTracks(raw?.tracks, {
-        artist,
-        album: title,
-        artwork: raw?.artwork,
-      });
-      if (raw && tracks.length > 0) {
-        return {
-          title: String(raw.title || title || 'Album'),
-          artist: String(raw.artist || artist || 'Artis'),
-          artwork: String(raw.artwork || ''),
-          tracks,
-        };
+    if (NativeCatalog?.playlist) {
+      try {
+        const raw = await withTimeout<any>(
+          NativeCatalog.playlist(albumId),
+          NATIVE_TIMEOUT_MS,
+          'catalog-playlist'
+        );
+        const tracks = normalizeTracks(raw?.tracks, {
+          artist,
+          album: title,
+          artwork: raw?.artwork,
+        });
+        if (raw && tracks.length > 0) {
+          return {
+            title: String(raw.title || title || 'Album'),
+            artist: String(raw.artist || artist || 'Artis'),
+            artwork: String(raw.artwork || ''),
+            tracks,
+          };
+        }
+      } catch (e) {
+        console.warn('[MusicSearchService] getAlbumTracks error:', e);
       }
-    } catch (e) {
-      console.warn('[MusicSearchService] getAlbumTracks error:', e);
+    } else {
+      try {
+        const fallbackAlbum = await innerTubePlaylist(albumId, title, artist);
+        if (fallbackAlbum && fallbackAlbum.tracks.length > 0) {
+          return fallbackAlbum;
+        }
+      } catch {}
     }
 
     // Fallback: search the album name + artist and use the matching tracks.
@@ -296,7 +506,9 @@ export const MusicSearchService = {
     tracks: Track[];
     albums: AlbumItem[];
   } | null> {
-    if (!NativeCatalog) return null;
+    if (!NativeCatalog) {
+      return innerTubeArtist(artistId, artistName);
+    }
     const name = (artistName || '').trim();
 
     try {
@@ -377,12 +589,21 @@ export const MusicSearchService = {
           trendingCache.tracks = unique;
           return unique;
         }
+      } else {
+        const ytTracks = await innerTubeTrending(40);
+        const tracks = ytTracks.filter((t) => !t.duration || t.duration >= 30);
+        if (tracks.length > 0) {
+          const unique = uniqueArtistTracks(tracks, TRENDING_MAX_ARTISTS);
+          trendingCache.at = Date.now();
+          trendingCache.tracks = unique;
+          return unique;
+        }
       }
 
       // Kiosk can fail regionally; a plain search still works.
       const res = await nativeSearch('trending music hits');
       const unique = uniqueArtistTracks(
-        res.tracks.filter((t) => (t.duration || 0) >= 60),
+        res.tracks.filter((t) => !t.duration || t.duration >= 60),
         TRENDING_MAX_ARTISTS
       );
       if (unique.length > 0) {
@@ -425,11 +646,22 @@ export const MusicSearchService = {
           newReleaseCache.tracks = unique;
           return unique;
         }
+      } else {
+        const ytTracks = await innerTubeTrending(40);
+        const tracks = ytTracks.filter((t) => !t.duration || t.duration >= 30);
+        if (tracks.length > 0) {
+          const trendingIds = new Set(trendingCache.tracks.map((t) => t.id));
+          const fresh = tracks.filter((t) => !trendingIds.has(t.id));
+          const unique = uniqueArtistTracks(fresh.length > 0 ? fresh : tracks, TRENDING_MAX_ARTISTS);
+          newReleaseCache.at = Date.now();
+          newReleaseCache.tracks = unique;
+          return unique;
+        }
       }
 
       const res = await nativeSearch(pickRandom(NEW_RELEASE_QUERIES));
       const unique = uniqueArtistTracks(
-        res.tracks.filter((t) => (t.duration || 0) >= 60),
+        res.tracks.filter((t) => !t.duration || t.duration >= 60),
         TRENDING_MAX_ARTISTS
       );
       if (unique.length > 0) {
@@ -443,6 +675,54 @@ export const MusicSearchService = {
       console.warn('[MusicSearchService] New releases error:', err);
       if (options?.throwOnError) throw err;
       return [];
+    }
+  },
+
+  /**
+   * Curated Gen Z autoplay pool blending trending Indonesian, global, and galau hits.
+   */
+  async getGenZAutoplayPool(options?: { forceRefresh?: boolean }): Promise<Track[]> {
+    if (
+      !options?.forceRefresh &&
+      Date.now() - genZPoolCache.at < GENZ_CACHE_MS &&
+      genZPoolCache.tracks.length >= 6
+    ) {
+      return genZPoolCache.tracks;
+    }
+
+    try {
+      const indoQuery = pickRandom(GENZ_INDO_QUERIES);
+      const globalQuery = pickRandom(GENZ_GLOBAL_QUERIES);
+
+      const [indoTracks, globalTracks, trendingTracks] = await Promise.all([
+        nativeSongs(indoQuery, 14).catch(() => [] as Track[]),
+        nativeSongs(globalQuery, 14).catch(() => [] as Track[]),
+        this.getTrendingTracks().catch(() => [] as Track[]),
+      ]);
+
+      const combined = [...indoTracks, ...globalTracks, ...trendingTracks];
+      const seenIds = new Set<string>();
+      const seenTitles = new Set<string>();
+      const filtered: Track[] = [];
+
+      for (const track of combined) {
+        if (!isQualityMusicTrack(track)) continue;
+        const normTitle = normalizeMatchText(track.title);
+        if (!normTitle || seenIds.has(track.id) || seenTitles.has(normTitle)) continue;
+        seenIds.add(track.id);
+        seenTitles.add(normTitle);
+        filtered.push(track);
+      }
+
+      const pool = shuffleArray(filtered);
+      if (pool.length > 0) {
+        genZPoolCache.at = Date.now();
+        genZPoolCache.tracks = pool;
+      }
+      return pool;
+    } catch (err) {
+      console.warn('[MusicSearchService] getGenZAutoplayPool warning:', err);
+      return genZPoolCache.tracks;
     }
   },
 
@@ -469,60 +749,131 @@ export const MusicSearchService = {
     const cleanArtist = artist.split(',')[0].split('&')[0].trim();
 
     const dur = duration && duration > 0 ? Math.round(duration) : 0;
+    const normWantedTitle = normalizeMatchText(cleanTrack || track);
+    const normWantedArtist = normalizeMatchText(cleanArtist || artist);
 
-    const pick = (data: any): { lyrics: string; isSynced: boolean } | null => {
+    const scoreCandidate = (
+      data: any
+    ): { lyrics: string; isSynced: boolean; score: number } | null => {
       if (!data || typeof data !== 'object') return null;
-      const synced = typeof data.syncedLyrics === 'string' ? data.syncedLyrics : '';
-      const plain = typeof data.plainLyrics === 'string' ? data.plainLyrics : '';
+      const synced = typeof data.syncedLyrics === 'string' ? data.syncedLyrics.trim() : '';
+      const plain = typeof data.plainLyrics === 'string' ? data.plainLyrics.trim() : '';
       if (!synced && !plain) return null;
-      return synced
-        ? { lyrics: synced, isSynced: true }
-        : { lyrics: plain, isSynced: false };
+
+      let score = 0;
+      const candTitle = normalizeMatchText(String(data.trackName || data.name || ''));
+      const candArtist = normalizeMatchText(String(data.artistName || ''));
+      const candDur = typeof data.duration === 'number' && data.duration > 0 ? data.duration : 0;
+
+      if (normWantedTitle && candTitle) {
+        if (candTitle === normWantedTitle) score += 35;
+        else if (candTitle.includes(normWantedTitle) || normWantedTitle.includes(candTitle)) {
+          score += 15;
+        }
+      }
+
+      if (normWantedArtist && candArtist) {
+        if (candArtist.includes(normWantedArtist) || normWantedArtist.includes(candArtist)) {
+          score += 25;
+        }
+      }
+
+      if (dur > 0 && candDur > 0) {
+        const diff = Math.abs(candDur - dur);
+        if (diff <= 4) score += 45;
+        else if (diff <= 10) score += 25;
+        else if (diff <= 20) score += 8;
+        else if (diff > 25) score -= 80;
+      }
+
+      const syncedMatchesDuration =
+        !(dur > 0 && candDur > 0 && Math.abs(candDur - dur) > 22);
+      const syncedTailOk =
+        !(dur > 60 && synced && lastLrcTimestampSec(synced) < dur * 0.42);
+      const isSyncedValid = Boolean(synced && syncedMatchesDuration && syncedTailOk);
+
+      if (isSyncedValid) {
+        return { lyrics: synced, isSynced: true, score: score + 30 };
+      }
+      if (plain) {
+        return { lyrics: plain, isSynced: false, score };
+      }
+      return null;
     };
 
-    const attempts: string[] = [];
     const baseParams = `track_name=${encodeURIComponent(cleanTrack || track)}&artist_name=${encodeURIComponent(cleanArtist || artist)}`;
     const exactParams = dur > 0 ? `${baseParams}&duration=${dur}` : baseParams;
-    attempts.push(`https://lrclib.net/api/get?${exactParams}`);
-
     const searchParams = cleanArtist
       ? `track_name=${encodeURIComponent(cleanTrack || track)}&artist_name=${encodeURIComponent(cleanArtist)}`
       : `track_name=${encodeURIComponent(cleanTrack || track)}`;
-    attempts.push(`https://lrclib.net/api/search?${searchParams}`);
 
-    for (const url of attempts) {
-      const data = await fetchJson(url, LYRICS_TIMEOUT_MS, { 'Lrclib-Client': 'Vemodra/1.1.0' });
-      if (Array.isArray(data)) {
-        const best = data
-          .map(pick)
-          .find((item: any) => item && item.lyrics);
-        if (best) return best;
-      } else {
-        const parsed = pick(data);
-        if (parsed) return parsed;
+    const candidates: Array<{ lyrics: string; isSynced: boolean; score: number }> = [];
+    const headers = { 'Lrclib-Client': 'Vemodra/1.1.0' };
+
+    const exactRes = await fetchJson(
+      `https://lrclib.net/api/get?${exactParams}`,
+      LYRICS_TIMEOUT_MS,
+      headers
+    );
+    if (exactRes) {
+      const scored = scoreCandidate(exactRes);
+      if (scored) candidates.push(scored);
+    }
+
+    const searchRes = await fetchJson(
+      `https://lrclib.net/api/search?${searchParams}`,
+      LYRICS_TIMEOUT_MS,
+      headers
+    );
+    if (Array.isArray(searchRes)) {
+      for (const item of searchRes) {
+        const scored = scoreCandidate(item);
+        if (scored) candidates.push(scored);
       }
     }
 
-    return { lyrics: '', isSynced: false };
+    if (candidates.length === 0) {
+      const fallbackQuery = `${cleanTrack || track} ${cleanArtist || ''}`.trim();
+      const qRes = await fetchJson(
+        `https://lrclib.net/api/search?q=${encodeURIComponent(fallbackQuery)}`,
+        LYRICS_TIMEOUT_MS,
+        headers
+      );
+      if (Array.isArray(qRes)) {
+        for (const item of qRes) {
+          const scored = scoreCandidate(item);
+          if (scored) candidates.push(scored);
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { lyrics: '', isSynced: false };
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    return { lyrics: best.lyrics, isSynced: best.isSynced };
   },
 
   /**
    * Spotify playlist import, done fully on-device.
    *
-   * Reads the public embed page, then maps each Spotify track to a playable
+   * Reads the public embed page (and paginates Spotify Web API / Pathfinder
+   * for playlists with 100+ tracks), then maps each track to a playable
    * YouTube video through the local catalog resolver.
    */
-  async importSpotifyPlaylist(spotifyUrl: string): Promise<{
+  async importSpotifyPlaylist(
+    spotifyUrl: string,
+    onProgress?: (info: { stage: string; current: number; total: number }) => void
+  ): Promise<{
     name: string;
     description: string;
     coverArt: string;
     totalTracks: number;
+    sourceTotal: number;
     tracks: Track[];
   } | null> {
-    if (!NativeCatalog) {
-      throw new Error('Pencarian on-device tidak tersedia di perangkat ini.');
-    }
-
     const input = (spotifyUrl || '').trim();
     if (!input) throw new Error('Tautan playlist Spotify kosong.');
 
@@ -544,41 +895,53 @@ export const MusicSearchService = {
     if (!match) throw new Error('Struktur playlist Spotify tidak dikenali.');
 
     let entity: any = null;
+    let embeddedToken: string | undefined;
     try {
       const json = JSON.parse(match[1]);
       entity = json?.props?.pageProps?.state?.data?.entity;
+      const maybeToken = json?.props?.pageProps?.state?.settings?.session?.accessToken;
+      if (typeof maybeToken === 'string' && maybeToken.length > 20) {
+        embeddedToken = maybeToken;
+      }
     } catch {
       throw new Error('Gagal membaca data playlist Spotify.');
     }
     if (!entity) throw new Error('Playlist Spotify tidak ditemukan.');
 
     const name = String(entity.name || entity.title || 'Playlist Spotify').trim();
-    const description = String(entity.subtitle || `Diimpor dari Spotify`).trim();
+    const description = String(entity.subtitle || 'Diimpor dari Spotify').trim();
     const coverArt = String(entity.coverArt?.sources?.[0]?.url || '').trim();
 
-    const rawTracks: any[] = Array.isArray(entity.trackList) ? entity.trackList : [];
-    const MAX_IMPORT = 50;
-    const pending = rawTracks
-      .filter((t) => t && (t.title || t.name))
-      .slice(0, MAX_IMPORT);
+    const rawEmbedList: any[] = Array.isArray(entity.trackList) ? entity.trackList : [];
+    const embedTracks = extractSpotifyTrackItems(rawEmbedList);
+
+    const MAX_IMPORT = 500;
+    const pending = await fetchAllSpotifyTracks(
+      playlistId,
+      embedTracks,
+      embeddedToken,
+      MAX_IMPORT,
+      onProgress
+    );
 
     const tracks: Track[] = [];
     const seen = new Set<string>();
 
-    const resolveOne = async (item: any): Promise<Track | null> => {
-      const title = String(item.title || item.name || '').trim();
-      const artist = String(item.subtitle || item.artist || '').trim();
+    const resolveOne = async (item: { title: string; subtitle: string }): Promise<Track | null> => {
+      const title = item.title.trim();
+      const artist = item.subtitle.trim();
       if (!title) return null;
       try {
-        const songs = await nativeSongs(`${title} ${artist}`.trim(), 5);
+        const songs = await nativeSongs(`${title} ${artist}`.trim(), 3);
         if (songs.length === 0) return null;
 
-        const norm = (value: string) =>
-          value.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const wanted = norm(title);
+        const wanted = normalizeMatchText(title);
         const best =
-          songs.find((t) => norm(t.title).includes(wanted) || wanted.includes(norm(t.title))) ||
-          songs[0];
+          songs.find(
+            (t) =>
+              normalizeMatchText(t.title).includes(wanted) ||
+              wanted.includes(normalizeMatchText(t.title))
+          ) || songs[0];
         if (!best) return null;
         return {
           ...best,
@@ -591,8 +954,7 @@ export const MusicSearchService = {
       }
     };
 
-    // Resolve in small parallel batches; NewPipe has a 4-thread pool.
-    const BATCH = 3;
+    const BATCH = 4;
     for (let i = 0; i < pending.length; i += BATCH) {
       const batch = pending.slice(i, i + BATCH);
       const resolved = await Promise.all(batch.map(resolveOne));
@@ -601,6 +963,11 @@ export const MusicSearchService = {
         seen.add(track.id);
         tracks.push(track);
       }
+      onProgress?.({
+        stage: 'mapping',
+        current: Math.min(i + BATCH, pending.length),
+        total: pending.length,
+      });
     }
 
     if (tracks.length === 0) {
@@ -612,6 +979,7 @@ export const MusicSearchService = {
       description,
       coverArt,
       totalTracks: tracks.length,
+      sourceTotal: pending.length,
       tracks,
     };
   },

@@ -4,7 +4,7 @@ import Image from '../common/ArtworkImage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Play, Pause, MoreVertical, Music } from 'lucide-react-native';
 import { Track } from '../../types/music';
-import { PALETTE } from '../../theme/colors';
+import { GRADIENTS, PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { PlayerManager } from '../../services/audio/playerManager';
 
 interface SpotlightTrackCardProps {
@@ -17,7 +17,7 @@ interface SpotlightTrackCardProps {
 }
 
 /**
- * Editorial focal-point hero card for the #1 ranked track on Beranda.
+ * Focal album sleeve card for the #1 ranked track on Beranda.
  */
 export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(({
   track,
@@ -45,7 +45,7 @@ export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(
 
   return (
     <TouchableOpacity
-      activeOpacity={0.88}
+      activeOpacity={0.86}
       onPressIn={() => PlayerManager.prewarmTrack(track)}
       onPress={onPress}
       accessibilityRole="button"
@@ -57,18 +57,18 @@ export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(
           source={{ uri: resolvedArtwork, cache: 'force-cache' }}
           style={styles.coverImage}
           resizeMode="cover"
+          alt={`Sampul ${track.title}`}
           onError={() => setImageFailed(true)}
         />
       ) : (
         <View style={styles.placeholderBg}>
-          <Music size={48} color={PALETTE.zincMuted} />
+          <Music size={48} color={PALETTE.textMuted} />
         </View>
       )}
 
-      {/* Multi-stop dark scrim guarantees >= 4.5:1 text contrast over bright covers */}
       <LinearGradient
-        colors={['rgba(9, 8, 13, 0.28)', 'rgba(9, 8, 13, 0.68)', 'rgba(9, 8, 13, 0.96)']}
-        locations={[0, 0.45, 1]}
+        colors={[PALETTE.scrimTop, PALETTE.scrimMid, PALETTE.scrimBottom]}
+        locations={[0, 0.48, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
@@ -78,12 +78,14 @@ export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(
         <View style={styles.topRow}>
           <View style={styles.indexTag}>
             <Text style={styles.indexNumber}>01</Text>
+            <Text style={styles.indexDivider}>·</Text>
             <Text style={styles.indexLabel}>{sectionLabel}</Text>
           </View>
 
           <TouchableOpacity
+            activeOpacity={0.74}
             onPress={() => onMorePress(track)}
-            activeOpacity={0.7}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             style={styles.moreButton}
             accessibilityRole="button"
             accessibilityLabel={`Opsi untuk ${track.title}`}
@@ -98,26 +100,34 @@ export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(
               {track.title}
             </Text>
             <Text numberOfLines={1} style={styles.artistText}>
-              {track.artist}{track.album ? ` • ${track.album}` : ''}
+              {track.artist}
+              {track.album ? ` · ${track.album}` : ''}
             </Text>
           </View>
 
           <TouchableOpacity
+            activeOpacity={0.82}
             onPressIn={() => PlayerManager.prewarmTrack(track)}
             onPress={onPress}
-            activeOpacity={0.82}
-            style={styles.playButton}
+            style={styles.playButtonWrap}
             accessibilityRole="button"
             accessibilityLabel={isActive && isPlaying ? `Jeda ${track.title}` : `Putar ${track.title}`}
           >
-            {isActive && isPlaying ? (
-              <Pause size={16} color={PALETTE.coralInk} fill={PALETTE.coralInk} />
-            ) : (
-              <Play size={16} color={PALETTE.coralInk} fill={PALETTE.coralInk} />
-            )}
-            <Text style={styles.playButtonText}>
-              {isActive && isPlaying ? 'Jeda' : 'Putar'}
-            </Text>
+            <LinearGradient
+              colors={GRADIENTS.chromeButton.colors as any}
+              start={GRADIENTS.chromeButton.start}
+              end={GRADIENTS.chromeButton.end}
+              style={styles.playButton}
+            >
+              {isActive && isPlaying ? (
+                <Pause size={15} color={PALETTE.accentInk} fill={PALETTE.accentInk} />
+              ) : (
+                <Play size={15} color={PALETTE.accentInk} fill={PALETTE.accentInk} />
+              )}
+              <Text style={styles.playButtonText}>
+                {isActive && isPlaying ? 'Jeda' : 'Putar'}
+              </Text>
+            </LinearGradient>
           </TouchableOpacity>
         </View>
       </View>
@@ -127,16 +137,16 @@ export const SpotlightTrackCard: React.FC<SpotlightTrackCardProps> = React.memo(
 
 const styles = StyleSheet.create({
   card: {
-    marginHorizontal: 18,
-    height: 224,
-    borderRadius: 16,
+    marginHorizontal: SPACING.lg,
+    height: 236,
+    borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderColor: PALETTE.borderStrong,
   },
   cardActive: {
-    borderColor: PALETTE.coralAccent,
+    borderColor: PALETTE.steelAccent,
   },
   coverImage: {
     position: 'absolute',
@@ -153,14 +163,14 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
     alignItems: 'center',
     justifyContent: 'center',
   },
   overlayContent: {
     flex: 1,
     justifyContent: 'space-between',
-    padding: 16,
+    padding: SPACING.lg,
   },
   topRow: {
     flexDirection: 'row',
@@ -170,30 +180,36 @@ const styles = StyleSheet.create({
   indexTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(9, 8, 13, 0.78)',
+    gap: 6,
+    backgroundColor: 'rgba(9, 12, 16, 0.78)',
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderColor: PALETTE.borderStrong,
   },
   indexNumber: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: PALETTE.coralAccent,
+    fontSize: 12.5,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.steelAccent,
     fontVariant: ['tabular-nums'],
+  },
+  indexDivider: {
+    fontSize: 12,
+    color: PALETTE.textMuted,
   },
   indexLabel: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
   },
   moreButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(9, 8, 13, 0.65)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(9, 12, 16, 0.68)',
+    borderWidth: 1,
+    borderColor: PALETTE.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -201,23 +217,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: SPACING.md,
   },
   metaColumn: {
     flex: 1,
+    minWidth: 0,
   },
   titleText: {
-    fontSize: 21,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.4,
-    lineHeight: 26,
+    lineHeight: 27,
   },
   artistText: {
     marginTop: 4,
     fontSize: 13,
-    fontWeight: '500',
-    color: PALETTE.zincSoft,
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
+  },
+  playButtonWrap: {
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
   },
   playButton: {
     flexDirection: 'row',
@@ -226,12 +247,11 @@ const styles = StyleSheet.create({
     gap: 6,
     minHeight: 44,
     paddingHorizontal: 18,
-    borderRadius: 10,
-    backgroundColor: PALETTE.coralAccent,
+    borderRadius: RADIUS.md,
   },
   playButtonText: {
     fontSize: 14,
-    fontWeight: '800',
-    color: PALETTE.coralInk,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.accentInk,
   },
 });

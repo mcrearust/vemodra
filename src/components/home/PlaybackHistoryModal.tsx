@@ -19,7 +19,7 @@ import { TrackListItem } from '../player/TrackListItem';
 import { GradientBackground } from '../common/GradientBackground';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useProfileStore } from '../../store/useProfileStore';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 
 interface PlaybackHistoryModalProps {
   visible: boolean;
@@ -90,55 +90,49 @@ export const PlaybackHistoryModal: React.FC<PlaybackHistoryModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.modalRoot}>
-        <GradientBackground preset="solid">
-          {/* Full Screen Obsidian Header */}
-          <View style={[styles.header, { paddingTop: topInset + 6 }]}>
+        <GradientBackground preset="midnightFade">
+          <View style={[styles.header, { paddingTop: topInset + 8 }]}>
             <View style={styles.headerLeft}>
               <TouchableOpacity
+                activeOpacity={0.74}
                 onPress={onClose}
                 style={styles.backBtn}
-                activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Kembali"
               >
                 <ChevronLeft size={22} color={PALETTE.textPrimary} />
               </TouchableOpacity>
-              <View style={styles.titleGroup}>
-                <Text style={styles.title}>Riwayat Pemutaran</Text>
-                {historyTracks.length > 0 && (
-                  <View style={styles.countBadge}>
-                    <Text style={styles.countText}>{historyTracks.length}</Text>
-                  </View>
-                )}
-              </View>
+              <Text style={styles.title}>
+                Riwayat Pemutaran
+                {historyTracks.length > 0 ? (
+                  <Text style={styles.titleCount}>{` (${historyTracks.length})`}</Text>
+                ) : null}
+              </Text>
             </View>
 
             {historyTracks.length > 0 && (
               <TouchableOpacity
+                activeOpacity={0.74}
                 onPress={handleClearHistory}
                 style={styles.clearBtn}
-                activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Hapus Riwayat"
               >
-                <Trash2 size={17} color="#FCA5A5" />
+                <Trash2 size={18} color={PALETTE.destructive} />
               </TouchableOpacity>
             )}
           </View>
 
-          {/* Body Content */}
           {isLoading ? (
             <View style={styles.centered}>
-              <ActivityIndicator size="large" color={PALETTE.coralAccent} />
+              <ActivityIndicator size="large" color={PALETTE.steelAccent} />
             </View>
           ) : historyTracks.length === 0 ? (
             <View style={styles.emptyContainer}>
-              <View style={styles.emptyIconCircle}>
-                <Clock size={40} color={PALETTE.coralAccent} />
-              </View>
+              <Clock size={36} color={PALETTE.textMuted} />
               <Text style={styles.emptyTitle}>Belum Ada Riwayat</Text>
               <Text style={styles.emptySubtitle}>
-                Lagu yang kamu putar akan otomatis tercatat di sini.
+                Lagu yang kamu putar akan tercatat di sini.
               </Text>
             </View>
           ) : (
@@ -176,64 +170,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: PALETTE.hairlineBorder,
-    backgroundColor: PALETTE.base,
+    paddingHorizontal: SPACING.md,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: SPACING.sm,
+    flex: 1,
+    minWidth: 0,
   },
   backBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
+    borderColor: PALETTE.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  titleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   title: {
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.3,
   },
-  countBadge: {
-    backgroundColor: 'rgba(251, 103, 57, 0.16)',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(251, 103, 57, 0.38)',
-  },
-  countText: {
-    color: PALETTE.coralAccent,
-    fontSize: 11.5,
-    fontWeight: '800',
+  titleCount: {
+    color: PALETTE.textMuted,
+    fontWeight: TYPE_WEIGHT.medium,
+    fontVariant: ['tabular-nums'],
   },
   clearBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    backgroundColor: PALETTE.destructiveBg,
+    borderWidth: 1,
+    borderColor: PALETTE.destructiveBorder,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.32)',
   },
   listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.md,
     paddingBottom: 120,
   },
   centered: {
@@ -247,26 +229,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 36,
   },
-  emptyIconCircle: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: PALETTE.editorialSurface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: PALETTE.hairlineBorder,
-  },
   emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    marginTop: SPACING.lg,
+    fontSize: 17,
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
     marginBottom: 6,
   },
   emptySubtitle: {
     fontSize: 14,
-    color: PALETTE.zincSoft,
+    color: PALETTE.textMuted,
     textAlign: 'center',
     lineHeight: 20,
   },

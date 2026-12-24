@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, StyleSheet, ViewStyle } from 'react-native';
+import { View, StyleSheet, ViewStyle, AccessibilityInfo } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -7,7 +7,7 @@ import Animated, {
   withTiming,
   Easing,
 } from 'react-native-reanimated';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, RADIUS, SPACING } from '../../theme/colors';
 
 interface SkeletonProps {
   width: number | string;
@@ -19,17 +19,27 @@ interface SkeletonProps {
 export const Skeleton: React.FC<SkeletonProps> = ({
   width,
   height,
-  borderRadius = 8,
+  borderRadius = RADIUS.sm,
   style,
 }) => {
-  const opacity = useSharedValue(0.35);
+  const opacity = useSharedValue(0.45);
 
   useEffect(() => {
-    opacity.value = withRepeat(
-      withTiming(0.85, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true
-    );
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduceMotion) => {
+        if (!active || reduceMotion) return;
+        opacity.value = withRepeat(
+          withTiming(0.85, { duration: 950, easing: Easing.inOut(Easing.ease) }),
+          -1,
+          true
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [opacity]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -56,10 +66,10 @@ export const TrackListSkeleton = () => (
   <View style={styles.listSkeleton}>
     {[1, 2, 3, 4, 5, 6].map((i) => (
       <View key={i} style={styles.skeletonRow}>
-        <Skeleton width={52} height={52} borderRadius={10} />
+        <Skeleton width={48} height={48} borderRadius={RADIUS.sm} />
         <View style={styles.skeletonTextContainer}>
-          <Skeleton width="75%" height={16} borderRadius={4} style={{ marginBottom: 6 }} />
-          <Skeleton width="45%" height={12} borderRadius={4} />
+          <Skeleton width="72%" height={15} borderRadius={4} style={{ marginBottom: 6 }} />
+          <Skeleton width="44%" height={12} borderRadius={4} />
         </View>
       </View>
     ))}
@@ -68,21 +78,21 @@ export const TrackListSkeleton = () => (
 
 const styles = StyleSheet.create({
   skeleton: {
-    backgroundColor: '#1E1933',
-    borderColor: PALETTE.surfaceBorder,
-    borderWidth: 0.5,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderColor: PALETTE.border,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   listSkeleton: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: SPACING.xs,
+    paddingTop: SPACING.sm,
   },
   skeletonRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: SPACING.lg,
   },
   skeletonTextContainer: {
     flex: 1,
-    marginLeft: 14,
+    marginLeft: SPACING.md,
   },
 });

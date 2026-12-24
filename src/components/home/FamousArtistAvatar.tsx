@@ -2,17 +2,13 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Image from '../common/ArtworkImage';
 import { FamousArtistItem } from '../../data/famousArtists';
-import { PALETTE } from '../../theme/colors';
+import { PALETTE, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 
 interface FamousArtistAvatarProps {
   artist: FamousArtistItem;
   onPress: (name: string) => void;
 }
 
-/**
- * Circular artist item for the horizontal Artis & Band Terkenal strip,
- * with initial-based fallback if the remote photo fails to load.
- */
 export const FamousArtistAvatar: React.FC<FamousArtistAvatarProps> = React.memo(({
   artist,
   onPress,
@@ -38,6 +34,7 @@ export const FamousArtistAvatar: React.FC<FamousArtistAvatarProps> = React.memo(
           <Image
             source={{ uri: artist.artwork, cache: 'force-cache' }}
             style={styles.avatarImage}
+            alt={`Foto ${artist.name}`}
             onError={() => setImageFailed(true)}
           />
         ) : (
@@ -58,15 +55,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginRight: 14,
     width: 78,
-    minHeight: 44,
+    minHeight: 48,
   },
   avatarWrapper: {
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: PALETTE.borderStrong,
     overflow: 'hidden',
   },
   avatarImage: {
@@ -79,18 +76,18 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   fallbackInitials: {
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: TYPE_WEIGHT.bold,
     color: PALETTE.textPrimary,
   },
   artistName: {
-    marginTop: 8,
+    marginTop: SPACING.sm,
     fontSize: 12.5,
-    fontWeight: '600',
-    color: '#E4E4E7',
+    fontWeight: TYPE_WEIGHT.medium,
+    color: PALETTE.textSecondary,
     textAlign: 'center',
     lineHeight: 17,
   },

@@ -3,8 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Image from '../common/ArtworkImage';
 import { Music, MoreVertical } from 'lucide-react-native';
 import { Track } from '../../types/music';
-import { PALETTE } from '../../theme/colors';
-import { TactileButton } from '../common/TactileButton';
+import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
 import { PlayerManager } from '../../services/audio/playerManager';
 
 interface TrackListItemProps {
@@ -33,10 +32,6 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
 }) => {
   const [imageFailed, setImageFailed] = React.useState(false);
 
-  // Smart bulletproof artwork fallback:
-  // 1. Genuine track artwork if present and not outdated generic stock
-  // 2. YouTube high-quality video thumbnail if yt_ track
-  // 3. Fallback placeholder icon
   const resolvedArtwork = React.useMemo(() => {
     if (!imageFailed && track.artwork && !track.artwork.includes('photo-1511671782779-c97d3d27a1d4')) {
       return track.artwork;
@@ -65,7 +60,7 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
       {isActive && <View style={styles.activeLeftEdge} />}
 
       <TouchableOpacity
-        activeOpacity={0.7}
+        activeOpacity={0.74}
         onPressIn={() => PlayerManager.prewarmTrack(track)}
         onPress={onPress}
         accessibilityRole="button"
@@ -77,11 +72,12 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
             <Image
               source={{ uri: resolvedArtwork, cache: 'force-cache' }}
               style={styles.artwork}
+              alt={`Sampul ${track.title}`}
               onError={() => setImageFailed(true)}
             />
           ) : (
             <View style={styles.placeholderArtwork}>
-              <Music size={20} color={PALETTE.zincMuted} />
+              <Music size={20} color={PALETTE.textMuted} />
             </View>
           )}
         </View>
@@ -99,14 +95,15 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
           <View style={styles.subtitleRow}>
             {isActive && (
               <Text style={styles.activeStateText}>
-                {isPlaying ? 'Diputar' : 'Dijeda'} ·
+                {isPlaying ? 'Diputar' : 'Dijeda'}
               </Text>
             )}
             <Text
               numberOfLines={1}
               style={styles.artist}
             >
-              {track.artist} {track.album ? `• ${track.album}` : ''}
+              {isActive ? `· ${track.artist}` : track.artist}
+              {track.album ? ` · ${track.album}` : ''}
             </Text>
           </View>
         </View>
@@ -117,13 +114,14 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
       </TouchableOpacity>
 
       <TouchableOpacity
-        activeOpacity={0.6}
+        activeOpacity={0.68}
         onPress={handleMore}
+        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
         accessibilityRole="button"
         accessibilityLabel={`Menu opsi untuk ${track.title}`}
         style={styles.moreButton}
       >
-        <MoreVertical size={18} color={PALETTE.zincMuted} />
+        <MoreVertical size={17} color={PALETTE.textMuted} />
       </TouchableOpacity>
     </View>
   );
@@ -134,19 +132,21 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    paddingVertical: SPACING.sm,
+    paddingLeft: SPACING.md,
+    paddingRight: SPACING.xs,
+    borderRadius: RADIUS.md,
     marginVertical: 2,
   },
   trackMainTouch: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 48,
+    minHeight: 50,
   },
   activeContainer: {
-    backgroundColor: 'rgba(251, 103, 57, 0.08)',
+    backgroundColor: PALETTE.steelSubtle,
   },
   activeLeftEdge: {
     position: 'absolute',
@@ -156,15 +156,15 @@ const styles = StyleSheet.create({
     width: 3,
     borderTopRightRadius: 2,
     borderBottomRightRadius: 2,
-    backgroundColor: PALETTE.coralAccent,
+    backgroundColor: PALETTE.steelAccent,
   },
   imageWrapper: {
     position: 'relative',
     width: 48,
     height: 48,
-    borderRadius: 8,
+    borderRadius: RADIUS.sm,
     overflow: 'hidden',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   artwork: {
     width: '100%',
@@ -175,22 +175,23 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: PALETTE.editorialSurface,
+    backgroundColor: PALETTE.surfaceElevated,
   },
   infoWrapper: {
     flex: 1,
-    marginLeft: 14,
-    marginRight: 8,
+    minWidth: 0,
+    marginLeft: SPACING.md,
+    marginRight: SPACING.sm,
   },
   title: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: TYPE_WEIGHT.semibold,
     color: PALETTE.textPrimary,
     letterSpacing: -0.2,
   },
   activeTitle: {
-    color: PALETTE.coralAccent,
-    fontWeight: '700',
+    color: PALETTE.steelAccent,
+    fontWeight: TYPE_WEIGHT.bold,
   },
   subtitleRow: {
     flexDirection: 'row',
@@ -200,25 +201,24 @@ const styles = StyleSheet.create({
   },
   activeStateText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: PALETTE.coralAccent,
+    fontWeight: TYPE_WEIGHT.bold,
+    color: PALETTE.steelAccent,
   },
   artist: {
     flex: 1,
     fontSize: 12.5,
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
   },
   duration: {
     fontSize: 12,
-    color: PALETTE.zincMuted,
+    color: PALETTE.textMuted,
     fontVariant: ['tabular-nums'],
     marginRight: 2,
   },
   moreButton: {
-    width: 44,
+    width: 40,
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
   },
 });
