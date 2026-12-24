@@ -40,6 +40,7 @@ interface ResolvedAudio {
 
 const resolvedCache = new Map<string, ResolvedAudio>();
 const prewarmRequestedAt = new Map<string, number>();
+const inFlightResolves = new Map<string, Promise<string | null>>();
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -191,67 +192,82 @@ export async function resolveAudioUrl(
   if (!key) return null;
 
   if (options?.force) {
+    inFlightResolves.delete(key);
     invalidateStreamUrl(track);
   }
 
   const cached = getCached(key);
   if (cached) return cached;
 
+  const existingInFlight = inFlightResolves.get(key);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
   const videoId = extractVideoId(track);
   const title = (track.title || '').trim();
   const artist = (track.artist || '').trim();
   if (!videoId && !title) return null;
 
-  if (!NativeStreamResolver) {
-    try {
-      let targetVideoId = videoId;
-      if (!targetVideoId && title) {
-        const candidates = await innerTubeSongs(`${title} ${artist}`.trim(), 3);
-        const firstId = candidates[0]?.id?.replace(/^yt_/, '') || '';
-        if (/^[A-Za-z0-9_-]{11}$/.test(firstId)) {
-          targetVideoId = firstId;
+  const task = (async (): Promise<string | null> => {
+    if (!NativeStreamResolver) {
+      try {
+        let targetVideoId = videoId;
+        if (!targetVideoId && title) {
+          const candidates = await innerTubeSongs(`${title} ${artist}`.trim(), 3);
+          const firstId = candidates[0]?.id?.replace(/^yt_/, '') || '';
+          if (/^[A-Za-z0-9_-]{11}$/.test(firstId)) {
+            targetVideoId = firstId;
+          }
         }
+        if (!targetVideoId) return null;
+        const resolved = await resolveInnerTubeAudioStream(targetVideoId);
+        if (!resolved) return null;
+        return storeResolved(key, resolved);
+      } catch (error) {
+        if (__DEV__) {
+          console.warn(
+            '[StreamResolver] InnerTube resolve failed:',
+            (error as any)?.message || error
+          );
+        }
+        return null;
       }
-      if (!targetVideoId) return null;
-      const resolved = await resolveInnerTubeAudioStream(targetVideoId);
-      if (!resolved) return null;
-      return storeResolved(key, resolved);
+    }
+
+    const nativePromise: Promise<any> = NativeStreamResolver.resolve(
+      videoId,
+      title || null,
+      artist || null
+    );
+
+    // The native call keeps running after a JS-side timeout; cache the late
+    // result so the next tap is instant.
+    nativePromise.catch(() => {});
+
+    try {
+      const result = await withTimeout(nativePromise, NATIVE_TIMEOUT_MS);
+      return storeResolved(key, result);
     } catch (error) {
+      nativePromise
+        .then((result: any) => storeResolved(key, result))
+        .catch(() => {});
       if (__DEV__) {
         console.warn(
-          '[StreamResolver] InnerTube resolve failed:',
+          '[StreamResolver] native resolve failed:',
           (error as any)?.message || error
         );
       }
       return null;
     }
-  }
-
-  const nativePromise: Promise<any> = NativeStreamResolver.resolve(
-    videoId,
-    title || null,
-    artist || null
-  );
-
-  // The native call keeps running after a JS-side timeout; cache the late
-  // result so the next tap is instant.
-  nativePromise.catch(() => {});
-
-  try {
-    const result = await withTimeout(nativePromise, NATIVE_TIMEOUT_MS);
-    return storeResolved(key, result);
-  } catch (error) {
-    nativePromise
-      .then((result: any) => storeResolved(key, result))
-      .catch(() => {});
-    if (__DEV__) {
-      console.warn(
-        '[StreamResolver] native resolve failed:',
-        (error as any)?.message || error
-      );
+  })().finally(() => {
+    if (inFlightResolves.get(key) === task) {
+      inFlightResolves.delete(key);
     }
-    return null;
-  }
+  });
+
+  inFlightResolves.set(key, task);
+  return task;
 }
 
 /**

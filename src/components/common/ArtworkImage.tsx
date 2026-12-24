@@ -1,13 +1,13 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Image, ImageProps, ImageSourcePropType } from 'react-native';
 import { hdArtworkUrl } from '../../utils/artwork';
 
 export { hdArtworkUrl };
 
 /**
- * React Native `Image` wrapper that upgrades YouTube artwork to its highest
- * available resolution, gracefully falls back when HD fails, and forwards
- * `alt` cleanly to accessibility props.
+ * React Native `Image` wrapper that upgrades YouTube / YouTube Music artwork to
+ * highest resolution, steps down gracefully (`maxresdefault` -> `sddefault` ->
+ * `hqdefault` -> original URL) on 404, and forwards `alt` to accessibility props.
  */
 type AnySource = ImageSourcePropType | null | undefined;
 
@@ -24,6 +24,23 @@ function toUri(source: AnySource): string | undefined {
   return typeof uri === 'string' ? uri : undefined;
 }
 
+function buildCandidates(originalUri?: string): string[] {
+  if (!originalUri) return [];
+  const list: string[] = [];
+  const push = (uri?: string) => {
+    if (uri && !list.includes(uri)) list.push(uri);
+  };
+
+  const hd = hdArtworkUrl(originalUri);
+  push(hd);
+  if (hd && hd.includes('maxresdefault')) {
+    push(hd.replace('maxresdefault', 'sddefault'));
+    push(hd.replace('maxresdefault', 'hqdefault'));
+  }
+  push(originalUri);
+  return list;
+}
+
 export default function ArtworkImage({
   source,
   onError,
@@ -33,44 +50,24 @@ export default function ArtworkImage({
   ...rest
 }: ImageProps) {
   const originalUri = useMemo(() => toUri(source), [source]);
-  const hdUri = useMemo(() => hdArtworkUrl(originalUri), [originalUri]);
-  const fallbackUri = useMemo(() => {
-    if (!originalUri) return undefined;
-    return originalUri.includes('maxresdefault')
-      ? originalUri.replace('maxresdefault', 'hqdefault')
-      : originalUri;
+  const candidates = useMemo(() => buildCandidates(originalUri), [originalUri]);
+  const [candidateIndex, setCandidateIndex] = useState(0);
+
+  useEffect(() => {
+    setCandidateIndex(0);
   }, [originalUri]);
 
-  const [failedHdUri, setFailedHdUri] = useState<string | null>(null);
-
-  const displayUri = useMemo(() => {
-    if (!originalUri) return undefined;
-    const failed = failedHdUri === hdUri;
-
-    if (hdUri && hdUri !== originalUri) {
-      return failed ? fallbackUri : hdUri;
-    }
-
-    if (hdUri && hdUri === originalUri && failed && fallbackUri) {
-      return fallbackUri;
-    }
-
-    return originalUri;
-  }, [failedHdUri, fallbackUri, hdUri, originalUri]);
-
-  const isShowingHd = Boolean(
-    displayUri && hdUri && displayUri === hdUri && fallbackUri !== displayUri
-  );
+  const displayUri = candidates[candidateIndex] ?? originalUri;
 
   const handleError = useCallback<NonNullable<ImageProps['onError']>>(
     (event) => {
-      if (isShowingHd && hdUri) {
-        setFailedHdUri(hdUri);
+      if (candidateIndex < candidates.length - 1) {
+        setCandidateIndex((prev) => prev + 1);
         return;
       }
       onError?.(event);
     },
-    [hdUri, isShowingHd, onError]
+    [candidateIndex, candidates.length, onError]
   );
 
   const resolvedSource: AnySource = displayUri

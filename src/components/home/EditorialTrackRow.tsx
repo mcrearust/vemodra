@@ -105,7 +105,9 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = React.memo(({
           </View>
         </View>
 
-        <Text style={styles.durationText}>{formatDuration(track.duration)}</Text>
+        {track.duration > 0 && (
+          <Text style={styles.durationText}>{formatDuration(track.duration)}</Text>
+        )}
       </TouchableOpacity>
 
       <TouchableOpacity

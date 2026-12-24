@@ -1,4 +1,5 @@
 import 'react-native-gesture-handler';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { Component, ErrorInfo, ReactNode, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -24,6 +25,8 @@ LogBox.ignoreLogs([
   'Due to changes in Android\'s permission requirements',
   'ImageBackground is deprecated',
   'expo-audio playback service',
+  'Failed to activate lock screen controls',
+  'dimezisBlurViewSdk31Plus',
 ]);
 
 interface Props {
@@ -154,30 +157,32 @@ export default function App() {
   };
 
   return (
-    <RootErrorBoundary>
-      <SafeAreaProvider style={{ flex: 1, backgroundColor: PALETTE.base }}>
-        <StatusBar style="light" />
-        <Animated.View
-          style={{
-            flex: 1,
-            backgroundColor: PALETTE.base,
-            opacity: isSplashActive ? homeRevealOpacity : 1,
-            transform: isSplashActive
-              ? [{ scale: homeRevealScale }, { translateY: homeRevealTranslateY }]
-              : [],
-          }}
-        >
-          {isAppMounted ? <AppNavigator /> : null}
-        </Animated.View>
-        {isSplashActive && (
-          <AnimatedSplashScreen
-            onVideoPlaying={handleVideoPlaying}
-            onStartReveal={handleRevealHome}
-            onFinish={() => setIsSplashActive(false)}
-          />
-        )}
-      </SafeAreaProvider>
-    </RootErrorBoundary>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <RootErrorBoundary>
+        <SafeAreaProvider style={{ flex: 1, backgroundColor: PALETTE.base }}>
+          <StatusBar style="light" />
+          <Animated.View
+            style={{
+              flex: 1,
+              backgroundColor: PALETTE.base,
+              opacity: isSplashActive ? homeRevealOpacity : 1,
+              transform: isSplashActive
+                ? [{ scale: homeRevealScale }, { translateY: homeRevealTranslateY }]
+                : [],
+            }}
+          >
+            {isAppMounted ? <AppNavigator /> : null}
+          </Animated.View>
+          {isSplashActive && (
+            <AnimatedSplashScreen
+              onVideoPlaying={handleVideoPlaying}
+              onStartReveal={handleRevealHome}
+              onFinish={() => setIsSplashActive(false)}
+            />
+          )}
+        </SafeAreaProvider>
+      </RootErrorBoundary>
+    </GestureHandlerRootView>
   );
 }
 

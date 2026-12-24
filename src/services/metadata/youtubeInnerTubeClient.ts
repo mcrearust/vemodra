@@ -142,6 +142,26 @@ function parseDurationText(text: string): number {
   return 0;
 }
 
+function parseDurationFromLabel(label: string): number {
+  const raw = (label || '').trim();
+  if (!raw) return 0;
+
+  const colonMatch = raw.match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+  if (colonMatch) {
+    const parsed = parseDurationText(colonMatch[1]);
+    if (parsed > 0) return parsed;
+  }
+
+  let total = 0;
+  const hourMatch = raw.match(/(\d+)\s*(?:jam|hours?|hrs?)/i);
+  const minMatch = raw.match(/(\d+)\s*(?:menit|minutes?|mins?)/i);
+  const secMatch = raw.match(/(\d+)\s*(?:detik|seconds?|secs?)/i);
+  if (hourMatch) total += parseInt(hourMatch[1], 10) * 3600;
+  if (minMatch) total += parseInt(minMatch[1], 10) * 60;
+  if (secMatch) total += parseInt(secMatch[1], 10);
+  return total;
+}
+
 function normalizeThumbUrl(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
@@ -234,7 +254,7 @@ function parseFlexMeta(flexColumns: any[], videoId?: string): {
   let year = '';
 
   const segments = metaText
-    .split('•')
+    .split(/[•·|]/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -273,12 +293,34 @@ function parseFlexMeta(flexColumns: any[], videoId?: string): {
     }
   }
 
-  if (flexColumns?.length > 2 && !duration) {
-    const col3 = extractRunsText(
-      flexColumns[2]?.musicResponsiveListItemFlexColumnRenderer?.text
-    );
-    const parsed = parseDurationText(col3);
-    if (parsed > 0) duration = parsed;
+  // Scan ALL flexColumns and ALL individual runs for MM:SS / HH:MM:SS duration
+  if (!duration && Array.isArray(flexColumns)) {
+    for (const col of flexColumns) {
+      const textNode = col?.musicResponsiveListItemFlexColumnRenderer?.text;
+      const runs: any[] = Array.isArray(textNode?.runs) ? textNode.runs : [];
+      for (const r of runs) {
+        const d = parseDurationText(String(r?.text || ''));
+        if (d > 0) {
+          duration = d;
+          break;
+        }
+      }
+      if (duration > 0) break;
+
+      const combined = extractRunsText(textNode);
+      const parts = combined
+        .split(/[•·|]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        const d = parseDurationText(part);
+        if (d > 0) {
+          duration = d;
+          break;
+        }
+      }
+      if (duration > 0) break;
+    }
   }
 
   if (flexColumns?.length > 2 && !album && !videoId) {
@@ -334,10 +376,19 @@ function parseResponsiveItem(
   const meta = parseFlexMeta(flexColumns, videoId);
   let duration = meta.duration;
   if (!duration && fixedColumns.length > 0) {
-    const fixedText = extractRunsText(
-      fixedColumns[0]?.musicResponsiveListItemFixedColumnRenderer?.text
+    for (const fixedCol of fixedColumns) {
+      const textNode = fixedCol?.musicResponsiveListItemFixedColumnRenderer?.text;
+      const fixedText = extractRunsText(textNode);
+      duration =
+        parseDurationText(fixedText) ||
+        parseDurationFromLabel(String(textNode?.accessibility?.accessibilityData?.label || ''));
+      if (duration > 0) break;
+    }
+  }
+  if (!duration) {
+    duration = parseDurationFromLabel(
+      String(renderer.accessibility?.accessibilityData?.label || '')
     );
-    duration = parseDurationText(fixedText);
   }
 
   const title = meta.title;
@@ -409,19 +460,34 @@ function parseTwoRowItem(
 
   if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
     const subParts = subtitle
-      .split('•')
+      .split(/[•·|]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const artist = cleanArtistLabel(subParts[0] || fallback?.artist || 'Artis');
+    let duration = 0;
+    let artist = '';
+    for (const part of subParts) {
+      const d = parseDurationText(part);
+      if (d > 0 && duration === 0) {
+        duration = d;
+        continue;
+      }
+      if (/^(lagu|song|video|views|tayangan|diputar|plays)/i.test(part)) continue;
+      if (!artist) artist = cleanArtistLabel(part);
+    }
+    if (!duration) {
+      duration = parseDurationFromLabel(
+        String(renderer.accessibility?.accessibilityData?.label || '')
+      );
+    }
     return {
       track: {
         id: `yt_${videoId}`,
         title,
-        artist: artist || 'Artis',
+        artist: artist || fallback?.artist || 'Artis',
         album: fallback?.album || undefined,
         artwork: artwork || bestThumbnail(null, videoId),
         url: '',
-        duration: 0,
+        duration,
         source: 'stream',
       },
     };
@@ -697,10 +763,15 @@ export async function innerTubeSongs(query: string, limit: number = 15): Promise
 }
 
 /**
- * Trending songs via YouTube Music Charts (`FEmusic_charts`), falling back to a
- * curated Indonesia popular hits query.
+ * Trending songs preferring YouTube Music's Songs search (which includes exact
+ * MM:SS durations on every track), falling back to `FEmusic_charts`.
  */
 export async function innerTubeTrending(limit: number = 40): Promise<Track[]> {
+  const songs = await innerTubeSongs('lagu populer trending indonesia hits 2026', limit);
+  if (songs.length >= 5) {
+    return songs.slice(0, limit);
+  }
+
   const data = await fetchInnerTubeJson(
     'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false',
     {
@@ -712,12 +783,12 @@ export async function innerTubeTrending(limit: number = 40): Promise<Track[]> {
 
   if (data) {
     const parsed = parseMusicCatalogPayload(data);
-    if (parsed.tracks.length >= 5) {
+    if (parsed.tracks.length > 0) {
       return parsed.tracks.slice(0, limit);
     }
   }
 
-  return innerTubeSongs('lagu populer hits indonesia 2026', limit);
+  return songs;
 }
 
 function normalizePlaylistBrowseId(rawTarget: string): string {
@@ -995,9 +1066,84 @@ function selectPlayableAudioFormat(
   return null;
 }
 
+async function resolveSingleProfile(
+  profile: PlayerClientProfile,
+  cleanId: string
+): Promise<InnerTubeResolvedAudio | null> {
+  const body = {
+    context: { client: profile.client },
+    videoId: cleanId,
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+
+  const data = await fetchInnerTubeJson(
+    'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+    body,
+    profile.headers,
+    PLAYER_TIMEOUT_MS
+  );
+  if (!data) return null;
+
+  const status = String(data?.playabilityStatus?.status || '');
+  if (status && status !== 'OK') return null;
+
+  const picked = selectPlayableAudioFormat(data?.streamingData);
+  if (!picked) return null;
+
+  const details = data?.videoDetails || {};
+  const expiresInSec = Number(data?.streamingData?.expiresInSeconds) || 0;
+  const expiresAt =
+    expiresInSec > 120
+      ? Date.now() + expiresInSec * 1000
+      : Date.now() + DEFAULT_STREAM_TTL_MS;
+
+  return {
+    url: picked.url,
+    mimeType: picked.mimeType,
+    bitrate: picked.bitrate,
+    videoId: cleanId,
+    title: String(details.title || ''),
+    duration: Number(details.lengthSeconds) || 0,
+    expiresAt,
+    itag: picked.itag,
+  };
+}
+
+function firstNonNull<T>(promises: Array<Promise<T | null>>): Promise<T | null> {
+  return new Promise((resolve) => {
+    let remaining = promises.length;
+    if (remaining === 0) {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    for (const p of promises) {
+      p.then(
+        (val) => {
+          if (settled) return;
+          if (val !== null) {
+            settled = true;
+            resolve(val);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) resolve(null);
+        },
+        () => {
+          if (settled) return;
+          remaining -= 1;
+          if (remaining === 0) resolve(null);
+        }
+      );
+    }
+  });
+}
+
 /**
  * Resolve a direct playable audio stream URL on-device without NewPipeExtractor.
- * Tries ANDROID_VR -> IOS -> TVHTML5_SIMPLY_EMBEDDED_PLAYER.
+ * Races ANDROID_VR and IOS in parallel for fast start, then falls back to
+ * TVHTML5_SIMPLY_EMBEDDED_PLAYER.
  */
 export async function resolveInnerTubeAudioStream(
   videoId: string
@@ -1005,45 +1151,15 @@ export async function resolveInnerTubeAudioStream(
   const cleanId = (videoId || '').replace(/^yt_/, '').trim();
   if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return null;
 
-  for (const profile of PLAYER_CLIENT_PROFILES) {
-    const body = {
-      context: { client: profile.client },
-      videoId: cleanId,
-      contentCheckOk: true,
-      racyCheckOk: true,
-    };
+  const primaryProfiles = PLAYER_CLIENT_PROFILES.slice(0, 2);
+  const fastResult = await firstNonNull(
+    primaryProfiles.map((profile) => resolveSingleProfile(profile, cleanId))
+  );
+  if (fastResult) return fastResult;
 
-    const data = await fetchInnerTubeJson(
-      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-      body,
-      profile.headers,
-      PLAYER_TIMEOUT_MS
-    );
-    if (!data) continue;
-
-    const status = String(data?.playabilityStatus?.status || '');
-    if (status && status !== 'OK') continue;
-
-    const picked = selectPlayableAudioFormat(data?.streamingData);
-    if (!picked) continue;
-
-    const details = data?.videoDetails || {};
-    const expiresInSec = Number(data?.streamingData?.expiresInSeconds) || 0;
-    const expiresAt =
-      expiresInSec > 120
-        ? Date.now() + expiresInSec * 1000
-        : Date.now() + DEFAULT_STREAM_TTL_MS;
-
-    return {
-      url: picked.url,
-      mimeType: picked.mimeType,
-      bitrate: picked.bitrate,
-      videoId: cleanId,
-      title: String(details.title || ''),
-      duration: Number(details.lengthSeconds) || 0,
-      expiresAt,
-      itag: picked.itag,
-    };
+  for (const profile of PLAYER_CLIENT_PROFILES.slice(2)) {
+    const result = await resolveSingleProfile(profile, cleanId);
+    if (result) return result;
   }
 
   return null;

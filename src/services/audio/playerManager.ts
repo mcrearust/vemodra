@@ -12,13 +12,15 @@ import {
   resolveAudioUrl,
 } from './streamResolver';
 
+const NativeKotlinAudio: any =
+  Platform.OS === 'android' ? NativeModules.VemodraNativeAudio : null;
+
 // Detect Expo Go accurately without checking expoGoConfig (SDK 58 returns embedded app.json for expoGoConfig in standalone APKs)
 const IS_EXPO_GO =
   Constants.executionEnvironment === 'storeClient' ||
-  (Constants as any).appOwnership === 'expo';
+  (Constants as any).appOwnership === 'expo' ||
+  (Platform.OS === 'android' && !NativeKotlinAudio);
 
-const NativeKotlinAudio: any =
-  Platform.OS === 'android' ? NativeModules.VemodraNativeAudio : null;
 const USE_NATIVE_KOTLIN_AUDIO = Boolean(NativeKotlinAudio && !IS_EXPO_GO);
 
 let ExpoAudioModule: any = null;
@@ -441,8 +443,8 @@ export const PlayerManager = {
         }
         isSwitchingTrack = false;
 
-        // Standalone / custom dev builds only (Expo Go lacks AudioControlsService manifest)
-        if (!IS_EXPO_GO && typeof player.setActiveForLockScreen === 'function') {
+        // iOS standalone / custom dev builds only (Android uses VemodraMediaService, Expo Go lacks AudioControlsService)
+        if (Platform.OS === 'ios' && !IS_EXPO_GO && typeof player.setActiveForLockScreen === 'function') {
           try {
             player.setActiveForLockScreen(
               true,
@@ -578,7 +580,7 @@ export const PlayerManager = {
     }
     if (expoAudioPlayerInstance) {
       try {
-        if (!IS_EXPO_GO && typeof expoAudioPlayerInstance.clearLockScreenControls === 'function') {
+        if (Platform.OS === 'ios' && !IS_EXPO_GO && typeof expoAudioPlayerInstance.clearLockScreenControls === 'function') {
           expoAudioPlayerInstance.clearLockScreenControls();
         }
         expoAudioPlayerInstance.pause();
@@ -629,11 +631,13 @@ export const PlayerManager = {
     if (remoteTracks.length === 0) return;
 
     if (isStreamResolverAvailable) {
-      remoteTracks.slice(0, 4).forEach((t) => prewarmStreamUrl(t));
+      remoteTracks.slice(0, 8).forEach((t) => prewarmStreamUrl(t));
     } else {
       sendPrewarmRequest(remoteTracks.slice(0, 10).map((t) => t.id));
     }
 
-    void preloadStreamToDeviceRam(remoteTracks[0]);
+    remoteTracks.slice(0, 2).forEach((t) => {
+      void preloadStreamToDeviceRam(t);
+    });
   },
 };

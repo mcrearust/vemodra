@@ -222,6 +222,12 @@ export const SearchScreen: React.FC = () => {
       const saved = MMKVService.getObject<RecentSearchItem[]>(StorageKeys.SEARCH_HISTORY, []);
       if (Array.isArray(saved)) {
         setRecentSearches(saved);
+        const recentTracks = saved
+          .map((item) => item.track)
+          .filter((t): t is Track => Boolean(t?.id));
+        if (recentTracks.length > 0) {
+          PlayerManager.prewarmTracks(recentTracks);
+        }
       }
 
       focusUnblockTimerRef.current = setTimeout(() => {
@@ -300,6 +306,7 @@ export const SearchScreen: React.FC = () => {
       setAlbums(searchRes.albums);
       setArtists(searchRes.artists);
       if (searchRes.tracks.length > 0) {
+        PlayerManager.prewarmTracks(searchRes.tracks);
         saveRecentQuery(trimmed);
       }
     } catch {

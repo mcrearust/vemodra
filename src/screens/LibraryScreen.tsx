@@ -126,6 +126,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ route }) => {
     }
   }, [viewingLiked, likedSongs.length]);
 
+  useEffect(() => {
+    if (selectedPlaylist?.id && playlistTracks.length > 0) {
+      PlayerManager.prewarmTracks(playlistTracks);
+    }
+  }, [selectedPlaylist?.id, playlistTracks.length]);
+
   const pickImageFromDevice = async (): Promise<string | null> => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();

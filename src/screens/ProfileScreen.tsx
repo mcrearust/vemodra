@@ -129,6 +129,12 @@ export const ProfileScreen: React.FC = () => {
   }, [isFocused, stats.likedCount]);
 
   const displayedSongs = (profileSongs || []).slice(0, 10);
+
+  useEffect(() => {
+    if (isFocused && displayedSongs.length > 0) {
+      PlayerManager.prewarmTracks(displayedSongs);
+    }
+  }, [isFocused, displayedSongs.length]);
   const isEn = settings.language === 'en';
 
   const [activeTab, setActiveTab] = useState<'main' | 'activity' | 'settings'>('main');

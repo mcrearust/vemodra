@@ -108,9 +108,11 @@ export const TrackListItem: React.FC<TrackListItemProps> = React.memo(({
           </View>
         </View>
 
-        <Text style={styles.duration}>
-          {formatDuration(track.duration)}
-        </Text>
+        {track.duration > 0 && (
+          <Text style={styles.duration}>
+            {formatDuration(track.duration)}
+          </Text>
+        )}
       </TouchableOpacity>
 
       <TouchableOpacity

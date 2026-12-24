@@ -10,10 +10,11 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
+  PixelRatio,
   Platform,
   StatusBar,
 } from 'react-native';
-import Image from '../common/ArtworkImage';
+import Image, { hdArtworkUrl } from '../common/ArtworkImage';
 import { X, Check, Download, Share2, ChevronLeft } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library/legacy';
@@ -62,18 +63,32 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
 
   const cardShotRef = useRef<any>(null);
   const logoSource = useMemo(() => require('../../../assets/logo_transparent.png'), []);
+  const hdArt = useMemo(() => hdArtworkUrl(artworkUrl) || artworkUrl, [artworkUrl]);
+  const exportMetrics = useMemo(() => {
+    const pixelRatio = Math.max(1, PixelRatio.get());
+    const width = Math.min(1080, Math.max(PREVIEW_CARD_WIDTH, Math.round(2160 / pixelRatio)));
+    const scale = width / PREVIEW_CARD_WIDTH;
+    return { width, scale };
+  }, []);
+  const s = exportMetrics.scale;
+
+  const isDirectFromLongPress =
+    typeof initialSelectedIndex === 'number' &&
+    initialSelectedIndex >= 0 &&
+    initialSelectedIndex < lyrics.length;
 
   useEffect(() => {
     if (visible) {
-      setStep('select');
       if (
         typeof initialSelectedIndex === 'number' &&
         initialSelectedIndex >= 0 &&
         initialSelectedIndex < lyrics.length
       ) {
         setSelectedIndices([initialSelectedIndex]);
+        setStep('preview');
       } else {
         setSelectedIndices([]);
+        setStep('select');
       }
       setSavedSuccess(false);
       setIsSaving(false);
@@ -172,12 +187,12 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
         <View style={styles.header}>
           <TouchableOpacity
             activeOpacity={0.74}
-            onPress={step === 'preview' ? () => setStep('select') : onClose}
+            onPress={step === 'preview' && !isDirectFromLongPress ? () => setStep('select') : onClose}
             accessibilityRole="button"
-            accessibilityLabel={step === 'preview' ? 'Kembali pilih lirik' : 'Tutup'}
+            accessibilityLabel={step === 'preview' && !isDirectFromLongPress ? 'Kembali pilih lirik' : 'Tutup'}
             style={styles.headerBtn}
           >
-            {step === 'preview' ? (
+            {step === 'preview' && !isDirectFromLongPress ? (
               <ChevronLeft size={24} color={PALETTE.textPrimary} />
             ) : (
               <X size={22} color={PALETTE.textPrimary} />
@@ -186,7 +201,11 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
 
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>
-              {step === 'select' ? 'Pilih Lirik' : 'Konfirmasi Card Lirik'}
+              {step === 'select'
+                ? 'Pilih Lirik'
+                : isDirectFromLongPress
+                  ? 'Card Lirik'
+                  : 'Konfirmasi Card Lirik'}
             </Text>
             <Text numberOfLines={1} style={styles.headerSub}>
               {track.title} · {track.artist}
@@ -273,13 +292,10 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
             contentContainerStyle={styles.previewContent}
             showsVerticalScrollIndicator={false}
           >
-            <ViewShot
-              ref={cardShotRef}
-              options={{ format: 'png', quality: 1, result: 'tmpfile' }}
-              style={styles.cardPreview}
-            >
+            {/* On-screen preview card */}
+            <View style={styles.cardPreview}>
               <Image
-                source={{ uri: artworkUrl, cache: 'force-cache' }}
+                source={{ uri: hdArt, cache: 'force-cache' }}
                 style={styles.cardBgArt}
                 blurRadius={40}
                 resizeMode="cover"
@@ -298,8 +314,9 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
               <View style={styles.cardInnerPadded}>
                 <View style={styles.cardSongRow}>
                   <Image
-                    source={{ uri: artworkUrl, cache: 'force-cache' }}
+                    source={{ uri: hdArt, cache: 'force-cache' }}
                     style={styles.cardArtwork}
+                    resizeMode="cover"
                     alt={`Sampul ${track.title}`}
                   />
                   <View style={styles.cardSongMeta}>
@@ -335,7 +352,128 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
                   <Text style={styles.cardBrandName}>Vemodra</Text>
                 </View>
               </View>
-            </ViewShot>
+            </View>
+
+            {/* Off-screen Ultra-HD (~2160px wide) lossless PNG export stage */}
+            <View style={styles.offscreenCaptureWrap} pointerEvents="none" collapsable={false}>
+              <ViewShot
+                ref={cardShotRef}
+                options={{ format: 'png', quality: 1, result: 'tmpfile' }}
+                style={{
+                  width: exportMetrics.width,
+                  borderRadius: RADIUS.xl * s,
+                  overflow: 'hidden',
+                  backgroundColor: PALETTE.surface,
+                  borderWidth: Math.max(1, s),
+                  borderColor: PALETTE.borderStrong,
+                  position: 'relative',
+                }}
+              >
+                <Image
+                  source={{ uri: hdArt, cache: 'force-cache' }}
+                  style={styles.cardBgArt}
+                  blurRadius={Math.round(40 * s)}
+                  resizeMode="cover"
+                  alt=""
+                />
+                <LinearGradient
+                  colors={[
+                    'rgba(11, 13, 16, 0.36)',
+                    'rgba(11, 13, 16, 0.58)',
+                    'rgba(11, 13, 16, 0.82)',
+                  ]}
+                  locations={[0, 0.5, 1]}
+                  style={StyleSheet.absoluteFill}
+                />
+
+                <View style={{ padding: 22 * s, gap: SPACING.xl * s, zIndex: 2 }}>
+                  <View style={styles.cardSongRow}>
+                    <Image
+                      source={{ uri: hdArt, cache: 'force-cache' }}
+                      style={{
+                        width: 50 * s,
+                        height: 50 * s,
+                        borderRadius: 10 * s,
+                        backgroundColor: PALETTE.surfaceElevated,
+                      }}
+                      resizeMode="cover"
+                      alt=""
+                    />
+                    <View style={{ flex: 1, marginLeft: SPACING.md * s }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 15.5 * s,
+                          fontWeight: TYPE_WEIGHT.bold,
+                          color: PALETTE.textPrimary,
+                        }}
+                      >
+                        {track.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 13 * s,
+                          fontWeight: TYPE_WEIGHT.medium,
+                          color: PALETTE.textSecondary,
+                          marginTop: 2 * s,
+                        }}
+                      >
+                        {track.artist}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ gap: SPACING.sm * s, paddingVertical: 2 * s }}>
+                    {selectedTexts[0] ? (
+                      <Text
+                        style={{
+                          fontWeight: TYPE_WEIGHT.bold,
+                          color: PALETTE.textPrimary,
+                          letterSpacing: -0.3 * s,
+                          fontSize: quoteStyle.fontSize * s,
+                          lineHeight: quoteStyle.lineHeight * s,
+                        }}
+                      >
+                        {selectedTexts[0]}
+                      </Text>
+                    ) : null}
+                    {selectedTexts[1] ? (
+                      <Text
+                        style={{
+                          fontWeight: TYPE_WEIGHT.bold,
+                          color: PALETTE.textPrimary,
+                          letterSpacing: -0.3 * s,
+                          fontSize: quoteStyle.fontSize * s,
+                          lineHeight: quoteStyle.lineHeight * s,
+                        }}
+                      >
+                        {selectedTexts[1]}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm * s }}>
+                    <Image
+                      source={logoSource}
+                      style={{ width: 24 * s, height: 24 * s }}
+                      resizeMode="contain"
+                      alt=""
+                    />
+                    <Text
+                      style={{
+                        fontSize: 14.5 * s,
+                        fontWeight: TYPE_WEIGHT.bold,
+                        color: PALETTE.textPrimary,
+                        letterSpacing: 0.2 * s,
+                      }}
+                    >
+                      Vemodra
+                    </Text>
+                  </View>
+                </View>
+              </ViewShot>
+            </View>
 
             {savedSuccess && (
               <Text style={styles.savedInlineNotice}>
@@ -552,6 +690,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: PALETTE.borderStrong,
     position: 'relative',
+  },
+  offscreenCaptureWrap: {
+    position: 'absolute',
+    left: -9999,
+    top: 0,
   },
   cardBgArt: {
     ...StyleSheet.absoluteFill,

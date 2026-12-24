@@ -23,10 +23,13 @@ export function hdArtworkUrl(url?: string | null): string | undefined {
     return `https://i.ytimg.com/vi/${video[1]}/maxresdefault.jpg`;
   }
 
-  // Channel/artist avatars hosted by Google use a size token in the query.
+  // Channel/artist avatars & YouTube Music covers hosted by Google use size tokens.
   if (/googleusercontent\.com|ggpht\.com/.test(url)) {
-    if (/=s\d+/.test(url)) return url.replace(/=s\d+/, '=s1080');
-    if (/=w\d+-h\d+/.test(url)) return url.replace(/=w\d+-h\d+/, '=w1080-h1080');
+    let upgraded = url;
+    if (/=s\d+/.test(upgraded)) upgraded = upgraded.replace(/=s\d+/, '=s1440');
+    if (/=w\d+-h\d+/.test(upgraded)) upgraded = upgraded.replace(/=w\d+-h\d+/, '=w1440-h1440');
+    if (/-l\d+/.test(upgraded)) upgraded = upgraded.replace(/-l\d+/, '-l100');
+    return upgraded;
   }
 
   // Deezer's CDN lets you request any square size from the same asset.

@@ -1,428 +1,514 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  Animated,
   Dimensions,
   Platform,
   AccessibilityInfo,
-  PanResponder,
 } from 'react-native';
-import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  SharedValue,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Home, Search, ListMusic, User } from 'lucide-react-native';
-import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
+import { RADIUS, SPACING, TYPE_WEIGHT } from '../../theme/colors';
+
+export type TabRouteName = 'Beranda' | 'Cari' | 'Koleksi' | 'Profil';
+
+export interface IOSGlassTabBarProps {
+  activeIndex: number;
+  onSelectTab: (routeName: TabRouteName) => void;
+  blurTarget?: React.RefObject<React.ComponentRef<typeof View> | null>;
+}
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const BAR_SIDE_MARGIN = 16;
 const INNER_PADDING = 5;
 const NUM_TABS = 4;
 
+const ROUTES: ReadonlyArray<TabRouteName> = ['Beranda', 'Cari', 'Koleksi', 'Profil'];
 const ICONS = [Home, Search, ListMusic, User];
 const LABELS = ['Beranda', 'Cari', 'Koleksi', 'Profil'];
 
-const clamp = (value: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, value));
+const FOLLOW_SPRING = { damping: 24, stiffness: 520, mass: 0.35 };
+const SQUISH_SPRING = { damping: 11, stiffness: 240, mass: 0.5 };
+const SETTLE_SIZE_SPRING = { damping: 12, stiffness: 210, mass: 0.65 };
+const DOCK_SPRING = { damping: 16, stiffness: 260, mass: 0.6 };
+
+interface LiquidTabItemProps {
+  index: number;
+  label: string;
+  isSelected: boolean;
+  IconComponent: typeof Home;
+  lensX: SharedValue<number>;
+  lensPresence: SharedValue<number>;
+  tabWidthSv: SharedValue<number>;
+}
+
+const LiquidTabItem: React.FC<LiquidTabItemProps> = React.memo(({
+  index,
+  label,
+  isSelected,
+  IconComponent,
+  lensX,
+  lensPresence,
+  tabWidthSv,
+}) => {
+  const waveStyle = useAnimatedStyle(() => {
+    const tw = tabWidthSv.value;
+    if (tw <= 0) {
+      return { transform: [{ scale: 1 }, { translateY: 0 }] };
+    }
+    const dist = Math.abs(lensX.value - index * tw);
+    const proximity = Math.max(0, 1 - dist / tw);
+    const activeWave = proximity * lensPresence.value;
+    return {
+      transform: [
+        { scale: 1 + activeWave * 0.14 },
+        { translateY: -1.8 * activeWave },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View
+      accessibilityRole="tab"
+      accessibilityState={{ selected: isSelected }}
+      accessibilityLabel={label}
+      style={[styles.tabItem, waveStyle]}
+    >
+      <IconComponent
+        size={19}
+        color={isSelected ? '#FFFFFF' : 'rgba(224, 231, 240, 0.72)'}
+        strokeWidth={isSelected ? 2.25 : 1.75}
+      />
+      <Text
+        style={[styles.tabLabel, isSelected && styles.tabLabelActive]}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+    </Animated.View>
+  );
+});
 
 /**
- * Interactive draggable iOS Liquid Glass bottom dock.
- * Users can tap any tab OR press-and-drag the frosted glass pill across the
- * dock; while scrubbing, a subtle radiant RGB chromatic dispersion blooms on
- * the glass rim and fades smoothly back to pure liquid glass on release.
+ * UI-thread 120fps iOS 26 Liquid Glass bottom dock.
+ *
+ * Uses Gesture.Pan() + Reanimated v4 spring physics with zero React re-renders
+ * during drag and a permanently mounted crystal lens (no mid-swipe BlurView
+ * mount/unmount), delivering fluid water-droplet stretch, wave magnification,
+ * subtle chromatic rim refraction, and momentum settle.
  */
-export const IOSGlassTabBar: React.FC<BottomTabBarProps> = ({
-  state,
-  navigation,
+export const IOSGlassTabBar: React.FC<IOSGlassTabBarProps> = ({
+  activeIndex,
+  onSelectTab,
+  blurTarget,
 }) => {
   const insets = useSafeAreaInsets();
   const bottomOffset = Math.max(insets.bottom, 12) + 4;
 
   const [barWidth, setBarWidth] = useState(SCREEN_WIDTH - BAR_SIDE_MARGIN * 2);
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [isScrubbing, setIsScrubbing] = useState(false);
   const usableWidth = Math.max(0, barWidth - INNER_PADDING * 2);
   const tabWidth = usableWidth > 0 ? usableWidth / NUM_TABS : (SCREEN_WIDTH - 42) / NUM_TABS;
 
-  const shellRef = useRef<React.ComponentRef<typeof View>>(null);
-  const shellPageXRef = useRef(BAR_SIDE_MARGIN);
-  const stateIndexRef = useRef(state.index);
-  const tabWidthRef = useRef(tabWidth);
-  const routesRef = useRef(state.routes);
-  const navigationRef = useRef(navigation);
-  const reduceMotionRef = useRef(false);
+  const onSelectTabRef = useRef(onSelectTab);
+  onSelectTabRef.current = onSelectTab;
 
-  const isDraggingRef = useRef(false);
-  const isScrubbingRef = useRef(false);
-  const startTouchXRef = useRef(0);
-  const currentDragXRef = useRef(state.index * tabWidth);
+  const tabWidthSv = useSharedValue(tabWidth);
+  const activeIdxSv = useSharedValue(activeIndex);
+  const reduceMotionSv = useSharedValue(0);
 
-  stateIndexRef.current = state.index;
-  tabWidthRef.current = tabWidth;
-  routesRef.current = state.routes;
-  navigationRef.current = navigation;
+  const lensX = useSharedValue(activeIndex * tabWidth);
+  const lensPresence = useSharedValue(0);
+  const lensScaleX = useSharedValue(1);
+  const lensScaleY = useSharedValue(1);
+  const dockScale = useSharedValue(1);
+  const dockNudgeX = useSharedValue(0);
+  const prismShiftX = useSharedValue(0);
+  const hasDragged = useSharedValue(0);
+  const isGesturing = useSharedValue(0);
+  const lastTargetX = useSharedValue(activeIndex * tabWidth);
 
-  const translateX = useRef(new Animated.Value(state.index * tabWidth)).current;
-  const dropletScaleX = useRef(new Animated.Value(1)).current;
-  const dropletScaleY = useRef(new Animated.Value(1)).current;
-  const rgbGlowOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    tabWidthSv.value = tabWidth;
+  }, [tabWidth, tabWidthSv]);
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled()
       .then((enabled) => {
-        reduceMotionRef.current = Boolean(enabled);
+        reduceMotionSv.value = enabled ? 1 : 0;
       })
       .catch(() => {});
-  }, []);
-
-  const showRgbGlow = () => {
-    isScrubbingRef.current = true;
-    setIsScrubbing(true);
-    rgbGlowOpacity.stopAnimation();
-    dropletScaleX.stopAnimation();
-    dropletScaleY.stopAnimation();
-
-    if (reduceMotionRef.current) {
-      rgbGlowOpacity.setValue(0.8);
-      return;
-    }
-
-    Animated.timing(rgbGlowOpacity, {
-      toValue: 1,
-      duration: 130,
-      useNativeDriver: true,
-    }).start();
-    Animated.spring(dropletScaleX, {
-      toValue: 1.06,
-      useNativeDriver: true,
-      damping: 15,
-      stiffness: 260,
-    }).start();
-    Animated.spring(dropletScaleY, {
-      toValue: 1.1,
-      useNativeDriver: true,
-      damping: 15,
-      stiffness: 260,
-    }).start();
-  };
-
-  const hideRgbGlow = () => {
-    rgbGlowOpacity.stopAnimation();
-    dropletScaleX.stopAnimation();
-    dropletScaleY.stopAnimation();
-
-    if (reduceMotionRef.current) {
-      rgbGlowOpacity.setValue(0);
-      dropletScaleX.setValue(1);
-      dropletScaleY.setValue(1);
-      isScrubbingRef.current = false;
-      setIsScrubbing(false);
-      return;
-    }
-
-    Animated.timing(rgbGlowOpacity, {
-      toValue: 0,
-      duration: 220,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished && !isDraggingRef.current) {
-        isScrubbingRef.current = false;
-        setIsScrubbing(false);
-      }
-    });
-    Animated.spring(dropletScaleX, {
-      toValue: 1,
-      useNativeDriver: true,
-      damping: 16,
-      stiffness: 240,
-    }).start();
-    Animated.spring(dropletScaleY, {
-      toValue: 1,
-      useNativeDriver: true,
-      damping: 16,
-      stiffness: 240,
-    }).start();
-  };
-
-  const measureShell = () => {
-    shellRef.current?.measureInWindow((x: number) => {
-      if (typeof x === 'number' && !Number.isNaN(x)) {
-        shellPageXRef.current = x;
-      }
-    });
-  };
+  }, [reduceMotionSv]);
 
   useEffect(() => {
-    if (isDraggingRef.current) return;
-    if (isScrubbingRef.current) {
-      hideRgbGlow();
-    }
-    const targetX = state.index * tabWidth;
-    currentDragXRef.current = targetX;
-    if (reduceMotionRef.current) {
-      translateX.setValue(targetX);
+    activeIdxSv.value = activeIndex;
+    if (isGesturing.value === 1) return;
+    const tw = tabWidthSv.value;
+    const targetX = activeIndex * tw;
+    lastTargetX.value = targetX;
+    if (reduceMotionSv.value === 1) {
+      lensX.value = targetX;
       return;
     }
-    Animated.spring(translateX, {
-      toValue: targetX,
-      useNativeDriver: true,
-      damping: 19,
-      stiffness: 230,
-      mass: 0.72,
-    }).start();
-  }, [state.index, tabWidth, translateX]);
+    lensX.value = withSpring(targetX, { damping: 16, stiffness: 210, mass: 0.7 });
+  }, [activeIndex, tabWidth, activeIdxSv, isGesturing, lensX, lastTargetX, reduceMotionSv, tabWidthSv]);
 
-  const navigateToIndex = (targetIndex: number) => {
-    const routes = routesRef.current;
-    const nav = navigationRef.current;
-    const safeIdx = clamp(targetIndex, 0, routes.length - 1);
-    const route = routes[safeIdx];
-    if (!route) return;
-    const event = nav.emit({
-      type: 'tabPress',
-      target: route.key,
-      canPreventDefault: true,
-    });
-    if (safeIdx !== stateIndexRef.current && !event.defaultPrevented) {
-      nav.navigate(route.name);
+  const commitTabIndex = useCallback((idx: number) => {
+    const safeIdx = Math.max(0, Math.min(ROUTES.length - 1, idx));
+    const routeName = ROUTES[safeIdx];
+    if (routeName) {
+      onSelectTabRef.current(routeName);
     }
-  };
+  }, []);
 
-  const snapDropletToIndex = (targetIndex: number) => {
-    const tw = tabWidthRef.current;
-    const targetX = targetIndex * tw;
-    currentDragXRef.current = targetX;
-
-    // Run independently so a tab-change translateX spring cannot cancel rgbGlowOpacity
-    hideRgbGlow();
-
-    if (reduceMotionRef.current) {
-      translateX.setValue(targetX);
-      return;
-    }
-
-    Animated.spring(translateX, {
-      toValue: targetX,
-      useNativeDriver: true,
-      damping: 17,
-      stiffness: 220,
-      mass: 0.74,
-    }).start();
-  };
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 2,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (evt) => {
-        measureShell();
-        isDraggingRef.current = false;
-        startTouchXRef.current = evt.nativeEvent.pageX;
-        currentDragXRef.current = stateIndexRef.current * tabWidthRef.current;
-      },
-      onPanResponderMove: (evt) => {
-        const tw = tabWidthRef.current;
+  const dockGesture = useMemo(() => {
+    const panGesture = Gesture.Pan()
+      .minDistance(6)
+      .onBegin((e) => {
+        'worklet';
+        const tw = tabWidthSv.value;
         if (tw <= 0) return;
 
-        const pageX = evt.nativeEvent.pageX;
-        const delta = Math.abs(pageX - startTouchXRef.current);
+        isGesturing.value = 1;
+        hasDragged.value = 0;
 
-        if (!isDraggingRef.current && delta < 6) {
-          return;
+        if (reduceMotionSv.value === 1) return;
+
+        dockScale.value = withSpring(1.022, DOCK_SPRING);
+
+        const relX = e.x - INNER_PADDING;
+        const touchedIdx = Math.max(0, Math.min(NUM_TABS - 1, Math.floor(relX / tw)));
+        if (touchedIdx === activeIdxSv.value) {
+          lensPresence.value = withTiming(1, {
+            duration: 120,
+            easing: Easing.out(Easing.cubic),
+          });
+          lensScaleX.value = withSpring(1.16, SQUISH_SPRING);
+          lensScaleY.value = withSpring(1.28, SQUISH_SPRING);
         }
+      })
+      .onUpdate((e) => {
+        'worklet';
+        const tw = tabWidthSv.value;
+        if (tw <= 0) return;
 
-        if (!isDraggingRef.current) {
-          isDraggingRef.current = true;
-          showRgbGlow();
+        const reduced = reduceMotionSv.value === 1;
+        if (hasDragged.value === 0) {
+          hasDragged.value = 1;
+          lensPresence.value = withTiming(1, {
+            duration: reduced ? 80 : 110,
+            easing: Easing.out(Easing.cubic),
+          });
         }
 
         const maxX = tw * (NUM_TABS - 1);
-        const rawX = pageX - shellPageXRef.current - INNER_PADDING - tw / 2;
+        const rawX = e.x - INNER_PADDING - tw / 2;
 
-        // Gentle rubber-band damping past the dock edges
         let visualX = rawX;
+        let nudge = 0;
         if (rawX < 0) {
           visualX = rawX * 0.22;
+          nudge = Math.max(-5, rawX * 0.08);
         } else if (rawX > maxX) {
-          visualX = maxX + (rawX - maxX) * 0.22;
+          const overflow = rawX - maxX;
+          visualX = maxX + overflow * 0.22;
+          nudge = Math.min(5, overflow * 0.08);
         }
 
-        const clampedX = clamp(rawX, 0, maxX);
-        currentDragXRef.current = clampedX;
-        translateX.setValue(visualX);
+        lastTargetX.value = Math.max(0, Math.min(maxX, rawX));
 
-        const nextHover = clamp(Math.round(clampedX / tw), 0, NUM_TABS - 1);
-        setHoveredIndex((prev) => (prev === nextHover ? prev : nextHover));
-      },
-      onPanResponderRelease: (evt) => {
-        const tw = tabWidthRef.current;
-        if (tw <= 0) {
-          isDraggingRef.current = false;
-          setHoveredIndex(null);
+        if (reduced) {
+          lensX.value = lastTargetX.value;
           return;
         }
 
-        const wasDragging = isDraggingRef.current;
-        isDraggingRef.current = false;
-        setHoveredIndex(null);
+        lensX.value = withSpring(visualX, FOLLOW_SPRING);
+        dockNudgeX.value = withSpring(nudge, FOLLOW_SPRING);
 
-        if (!wasDragging) {
-          const relX = evt.nativeEvent.pageX - shellPageXRef.current - INNER_PADDING;
-          const tappedIdx = clamp(Math.floor(relX / tw), 0, NUM_TABS - 1);
-          snapDropletToIndex(tappedIdx);
-          navigateToIndex(tappedIdx);
-          return;
+        const normVel = Math.min(Math.abs(e.velocityX) / 1800, 1);
+        const dir = Math.max(-1, Math.min(1, e.velocityX / 2400));
+        lensScaleX.value = withSpring(1.18 + normVel * 0.22, SQUISH_SPRING);
+        lensScaleY.value = withSpring(1.3 - normVel * 0.14, SQUISH_SPRING);
+        prismShiftX.value = withSpring(dir * 5, SQUISH_SPRING);
+      })
+      .onEnd((e) => {
+        'worklet';
+        const tw = tabWidthSv.value;
+        if (tw <= 0) return;
+
+        const maxX = tw * (NUM_TABS - 1);
+        const projectedX = Math.max(
+          0,
+          Math.min(maxX, lastTargetX.value + e.velocityX * 0.055)
+        );
+        const targetIdx = Math.max(0, Math.min(NUM_TABS - 1, Math.round(projectedX / tw)));
+        const targetX = targetIdx * tw;
+        lastTargetX.value = targetX;
+        activeIdxSv.value = targetIdx;
+
+        if (reduceMotionSv.value === 1) {
+          lensX.value = targetX;
+          lensPresence.value = 0;
+          lensScaleX.value = 1;
+          lensScaleY.value = 1;
+          dockScale.value = 1;
+          dockNudgeX.value = 0;
+          prismShiftX.value = 0;
+        } else {
+          const clampedVel = Math.max(-1400, Math.min(1400, e.velocityX * 0.45));
+          lensX.value = withSpring(targetX, {
+            damping: 14,
+            stiffness: 185,
+            mass: 0.72,
+            velocity: clampedVel,
+          });
+          lensPresence.value = withTiming(0, {
+            duration: 220,
+            easing: Easing.out(Easing.cubic),
+          });
+          lensScaleX.value = withSpring(1, SETTLE_SIZE_SPRING);
+          lensScaleY.value = withSpring(1, SETTLE_SIZE_SPRING);
+          dockScale.value = withSpring(1, DOCK_SPRING);
+          dockNudgeX.value = withSpring(0, DOCK_SPRING);
+          prismShiftX.value = withSpring(0, SETTLE_SIZE_SPRING);
         }
 
-        const targetIndex = clamp(Math.round(currentDragXRef.current / tw), 0, NUM_TABS - 1);
-        snapDropletToIndex(targetIndex);
-        navigateToIndex(targetIndex);
-      },
-      onPanResponderTerminate: () => {
-        isDraggingRef.current = false;
-        setHoveredIndex(null);
-        snapDropletToIndex(stateIndexRef.current);
-      },
-    })
-  ).current;
+        runOnJS(commitTabIndex)(targetIdx);
+      })
+      .onFinalize(() => {
+        'worklet';
+        isGesturing.value = 0;
+        hasDragged.value = 0;
+        if (reduceMotionSv.value === 1) {
+          lensPresence.value = 0;
+          lensScaleX.value = 1;
+          lensScaleY.value = 1;
+          dockScale.value = 1;
+          dockNudgeX.value = 0;
+          prismShiftX.value = 0;
+        } else {
+          lensPresence.value = withTiming(0, {
+            duration: 200,
+            easing: Easing.out(Easing.cubic),
+          });
+          lensScaleX.value = withSpring(1, SETTLE_SIZE_SPRING);
+          lensScaleY.value = withSpring(1, SETTLE_SIZE_SPRING);
+          dockScale.value = withSpring(1, DOCK_SPRING);
+          dockNudgeX.value = withSpring(0, DOCK_SPRING);
+          prismShiftX.value = withSpring(0, SETTLE_SIZE_SPRING);
+        }
+      });
 
-  const activeHighlightIndex = hoveredIndex !== null ? hoveredIndex : state.index;
+    const tapGesture = Gesture.Tap()
+      .maxDistance(10)
+      .onEnd((e, success) => {
+        'worklet';
+        if (!success) return;
+        const tw = tabWidthSv.value;
+        if (tw <= 0) return;
+
+        const relX = e.x - INNER_PADDING;
+        const tappedIdx = Math.max(0, Math.min(NUM_TABS - 1, Math.floor(relX / tw)));
+        const targetX = tappedIdx * tw;
+        lastTargetX.value = targetX;
+        activeIdxSv.value = tappedIdx;
+
+        if (reduceMotionSv.value === 1) {
+          lensX.value = targetX;
+          lensPresence.value = 0;
+          lensScaleX.value = 1;
+          lensScaleY.value = 1;
+          dockScale.value = 1;
+          dockNudgeX.value = 0;
+          prismShiftX.value = 0;
+        } else {
+          lensX.value = withSpring(targetX, { damping: 16, stiffness: 220, mass: 0.7 });
+          lensPresence.value = withTiming(0, {
+            duration: 180,
+            easing: Easing.out(Easing.cubic),
+          });
+          lensScaleX.value = withSpring(1, SETTLE_SIZE_SPRING);
+          lensScaleY.value = withSpring(1, SETTLE_SIZE_SPRING);
+          dockScale.value = withSpring(1, DOCK_SPRING);
+          dockNudgeX.value = withSpring(0, DOCK_SPRING);
+          prismShiftX.value = withSpring(0, SETTLE_SIZE_SPRING);
+        }
+
+        runOnJS(commitTabIndex)(tappedIdx);
+      });
+
+    return Gesture.Race(panGesture, tapGesture);
+  }, [
+    activeIdxSv,
+    commitTabIndex,
+    dockNudgeX,
+    dockScale,
+    hasDragged,
+    isGesturing,
+    lastTargetX,
+    lensPresence,
+    lensScaleX,
+    lensScaleY,
+    lensX,
+    prismShiftX,
+    reduceMotionSv,
+    tabWidthSv,
+  ]);
+
+  const dockAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: dockNudgeX.value },
+      { scale: dockScale.value },
+    ],
+  }));
+
+  const restingPillStyle = useAnimatedStyle(() => ({
+    opacity: 1 - lensPresence.value,
+    transform: [{ translateX: lensX.value }],
+  }));
+
+  const liquidLensStyle = useAnimatedStyle(() => ({
+    opacity: lensPresence.value,
+    transform: [
+      { translateX: lensX.value },
+      { scaleX: lensScaleX.value },
+      { scaleY: lensScaleY.value },
+    ],
+  }));
+
+  const prismOverlayStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: prismShiftX.value }],
+  }));
 
   return (
     <View
       style={[styles.floatingContainer, { bottom: bottomOffset }]}
       pointerEvents="box-none"
     >
-      <View
-        ref={shellRef}
-        style={styles.glassOuterShell}
-        accessibilityRole="tablist"
-        onLayout={(e) => {
-          const w = e.nativeEvent.layout.width;
-          if (w > 0 && Math.abs(w - barWidth) > 1) {
-            setBarWidth(w);
-          }
-          measureShell();
-        }}
-        {...panResponder.panHandlers}
-      >
-        <BlurView
-          intensity={Platform.OS === 'android' ? 64 : 76}
-          blurMethod="dimezisBlurViewSdk31Plus"
-          blurReductionFactor={3}
-          tint="dark"
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
+      <GestureDetector gesture={dockGesture}>
+        <Animated.View
+          style={[styles.dockAnchor, dockAnimatedStyle]}
+          accessibilityRole="tablist"
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0 && Math.abs(w - barWidth) > 1) {
+              setBarWidth(w);
+            }
+          }}
+        >
+          {/* Layer 1: Clipped translucent frosted glass dock shell + resting pill */}
+          <View style={styles.glassBackgroundShell} pointerEvents="none">
+            <BlurView
+              blurTarget={blurTarget}
+              blurMethod="dimezisBlurViewSdk31Plus"
+              blurReductionFactor={3}
+              intensity={Platform.OS === 'android' ? 42 : 56}
+              tint="dark"
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
 
-        <LinearGradient
-          colors={
-            Platform.OS === 'android'
-              ? ['rgba(30, 38, 50, 0.48)', 'rgba(11, 15, 22, 0.64)']
-              : ['rgba(44, 54, 68, 0.40)', 'rgba(11, 15, 22, 0.58)']
-          }
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-
-        {/* Liquid glass rim highlights */}
-        <View style={styles.topSpecularLine} pointerEvents="none" />
-        <View style={styles.bottomRefractiveLine} pointerEvents="none" />
-
-        {tabWidth > 0 && (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.activeDroplet,
-              {
-                width: tabWidth,
-                transform: [
-                  { translateX },
-                  { scaleX: dropletScaleX },
-                  { scaleY: dropletScaleY },
-                ],
-              },
-            ]}
-          >
-            {/* Resting iOS Liquid Glass frost */}
             <LinearGradient
-              colors={[
-                'rgba(255, 255, 255, 0.24)',
-                'rgba(205, 220, 238, 0.10)',
-                'rgba(255, 255, 255, 0.15)',
-              ]}
+              colors={
+                Platform.OS === 'android'
+                  ? ['rgba(22, 26, 33, 0.38)', 'rgba(11, 15, 22, 0.50)']
+                  : ['rgba(28, 34, 42, 0.28)', 'rgba(11, 15, 22, 0.42)']
+              }
               start={{ x: 0.5, y: 0 }}
               end={{ x: 0.5, y: 1 }}
               style={StyleSheet.absoluteFill}
+              pointerEvents="none"
             />
 
-            {/* Top inner crescent reflection */}
-            <View style={styles.dropletSpecularArc} />
+            <View style={styles.topSpecularLine} pointerEvents="none" />
+            <View style={styles.bottomRefractiveLine} pointerEvents="none" />
 
-            {/* Subtle radiant RGB chromatic dispersion mounted only while scrubbing */}
-            {isScrubbing && (
+            {tabWidth > 0 && (
               <Animated.View
-                style={[
-                  styles.rgbOverlay,
-                  { opacity: rgbGlowOpacity },
+                pointerEvents="none"
+                style={[styles.restingPill, { width: tabWidth }, restingPillStyle]}
+              >
+                <LinearGradient
+                  colors={['rgba(255, 255, 255, 0.19)', 'rgba(220, 230, 242, 0.10)']}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+            )}
+          </View>
+
+          {/* Layer 2: Continuous 120fps wave-magnifying tab icons & labels */}
+          <View style={styles.tabsRow} pointerEvents="none">
+            {ROUTES.map((routeName, index) => (
+              <LiquidTabItem
+                key={routeName}
+                index={index}
+                label={LABELS[index] || routeName}
+                isSelected={activeIndex === index}
+                IconComponent={ICONS[index] || Home}
+                lensX={lensX}
+                lensPresence={lensPresence}
+                tabWidthSv={tabWidthSv}
+              />
+            ))}
+          </View>
+
+          {/* Layer 3: Permanently mounted GPU crystal lens (zero mid-drag mount jank) */}
+          {tabWidth > 0 && (
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.liquidLens, { width: tabWidth }, liquidLensStyle]}
+            >
+              <LinearGradient
+                colors={[
+                  'rgba(255, 255, 255, 0.16)',
+                  'rgba(255, 255, 255, 0.03)',
+                  'rgba(255, 255, 255, 0.13)',
                 ]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+              />
+
+              {/* Velocity-reactive chromatic edge dispersion */}
+              <Animated.View
+                style={[StyleSheet.absoluteFill, prismOverlayStyle]}
                 pointerEvents="none"
               >
                 <LinearGradient
                   colors={[
-                    'rgba(86, 224, 255, 0.36)',
-                    'rgba(148, 132, 255, 0.30)',
-                    'rgba(255, 118, 198, 0.34)',
-                    'rgba(242, 245, 248, 0.28)',
+                    'rgba(105, 232, 255, 0.24)',
+                    'rgba(255, 255, 255, 0.0)',
+                    'rgba(255, 132, 206, 0.24)',
                   ]}
-                  start={{ x: 0, y: 0.2 }}
-                  end={{ x: 1, y: 0.8 }}
+                  start={{ x: 0, y: 0.1 }}
+                  end={{ x: 1, y: 0.9 }}
                   style={StyleSheet.absoluteFill}
+                  pointerEvents="none"
                 />
-                <View style={styles.rgbPrismBorder} />
               </Animated.View>
-            )}
-          </Animated.View>
-        )}
 
-        <View style={styles.tabsRow} pointerEvents="none">
-          {state.routes.map((route, index) => {
-            const isHighlighted = activeHighlightIndex === index;
-            const IconComponent = ICONS[index] || Home;
-            const label = LABELS[index] || route.name;
-
-            return (
-              <View
-                key={route.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: state.index === index }}
-                accessibilityLabel={label}
-                style={styles.tabItem}
-              >
-                <IconComponent
-                  size={19}
-                  color={isHighlighted ? '#FFFFFF' : 'rgba(218, 226, 235, 0.62)'}
-                  strokeWidth={isHighlighted ? 2.25 : 1.75}
-                />
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    isHighlighted && styles.tabLabelActive,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {label}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      </View>
+              <View style={styles.lensChromaticRim} pointerEvents="none" />
+              <View style={styles.lensSpecularArc} pointerEvents="none" />
+              <View style={styles.lensBottomReflection} pointerEvents="none" />
+            </Animated.View>
+          )}
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 };
@@ -435,21 +521,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     zIndex: 99,
   },
-  glassOuterShell: {
+  dockAnchor: {
     width: '100%',
     height: 64,
+    paddingHorizontal: INNER_PADDING,
+    overflow: 'visible',
+    position: 'relative',
+  },
+  glassBackgroundShell: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     borderRadius: 32,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    paddingHorizontal: INNER_PADDING,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
     overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: 'rgba(15, 20, 28, 0.56)',
+    backgroundColor: 'rgba(18, 22, 28, 0.34)',
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.48,
-    shadowRadius: 22,
-    elevation: 16,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.42,
+    shadowRadius: 20,
+    elevation: 14,
   },
   topSpecularLine: {
     position: 'absolute',
@@ -457,7 +551,7 @@ const styles = StyleSheet.create({
     left: 26,
     right: 26,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.48)',
+    backgroundColor: 'rgba(255, 255, 255, 0.44)',
   },
   bottomRefractiveLine: {
     position: 'absolute',
@@ -465,9 +559,9 @@ const styles = StyleSheet.create({
     left: 30,
     right: 30,
     height: 1,
-    backgroundColor: 'rgba(143, 168, 194, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
   },
-  activeDroplet: {
+  restingPill: {
     position: 'absolute',
     left: INNER_PADDING,
     top: 5,
@@ -475,35 +569,15 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.44)',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-  },
-  dropletSpecularArc: {
-    position: 'absolute',
-    top: 1,
-    left: 14,
-    right: 14,
-    height: 1.5,
-    borderRadius: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.55)',
-  },
-  rgbOverlay: {
-    ...StyleSheet.absoluteFill,
-  },
-  rgbPrismBorder: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: RADIUS.full,
-    borderWidth: 1.25,
-    borderColor: 'rgba(182, 224, 255, 0.72)',
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
   },
   tabsRow: {
     flexDirection: 'row',
     width: '100%',
     height: '100%',
     alignItems: 'center',
+    zIndex: 2,
   },
   tabItem: {
     flex: 1,
@@ -516,11 +590,59 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10.5,
     fontWeight: TYPE_WEIGHT.medium,
-    color: 'rgba(218, 226, 235, 0.62)',
+    color: 'rgba(224, 231, 240, 0.72)',
     marginTop: 2,
   },
   tabLabelActive: {
     color: '#FFFFFF',
     fontWeight: TYPE_WEIGHT.bold,
+  },
+  liquidLens: {
+    position: 'absolute',
+    left: INNER_PADDING,
+    top: 4,
+    bottom: 4,
+    borderRadius: RADIUS.full,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.84)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 18,
+    zIndex: 4,
+  },
+  lensChromaticRim: {
+    position: 'absolute',
+    top: 1,
+    right: 1,
+    bottom: 1,
+    left: 1,
+    borderRadius: RADIUS.full,
+    borderWidth: 1.5,
+    borderTopColor: 'rgba(110, 235, 255, 0.65)',
+    borderLeftColor: 'rgba(110, 235, 255, 0.58)',
+    borderBottomColor: 'rgba(255, 138, 204, 0.56)',
+    borderRightColor: 'rgba(255, 138, 204, 0.52)',
+  },
+  lensSpecularArc: {
+    position: 'absolute',
+    top: 2,
+    left: 16,
+    right: 16,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
+  },
+  lensBottomReflection: {
+    position: 'absolute',
+    bottom: 2,
+    left: 20,
+    right: 20,
+    height: 1,
+    borderRadius: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.34)',
   },
 });
