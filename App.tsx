@@ -157,9 +157,9 @@ export default function App() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: isSplashActive ? '#000000' : PALETTE.base }}>
       <RootErrorBoundary>
-        <SafeAreaProvider style={{ flex: 1, backgroundColor: PALETTE.base }}>
+        <SafeAreaProvider style={{ flex: 1, backgroundColor: isSplashActive ? '#000000' : PALETTE.base }}>
           <StatusBar style="light" />
           <Animated.View
             style={{
