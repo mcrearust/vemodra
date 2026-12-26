@@ -57,11 +57,18 @@ const MAX_RECENT_SEARCHES = 12;
 
 interface RecentSearchItem {
   key: string;
-  type: 'track' | 'query';
-  query?: string;
-  track?: Track;
+  type: 'track';
+  track: Track;
   savedAt: number;
 }
+
+const filterValidRecentTracks = (items: unknown): RecentSearchItem[] => {
+  if (!Array.isArray(items)) return [];
+  return items.filter(
+    (item): item is RecentSearchItem =>
+      Boolean(item && item.type === 'track' && item.track && item.track.id)
+  );
+};
 
 interface GenreCategory {
   id: string;
@@ -103,8 +110,12 @@ export const SearchScreen: React.FC = () => {
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isFocusBlocked, setIsFocusBlocked] = useState(false);
   const [recentSearches, setRecentSearches] = useState<RecentSearchItem[]>(() => {
-    const saved = MMKVService.getObject<RecentSearchItem[]>(StorageKeys.SEARCH_HISTORY, []);
-    return Array.isArray(saved) ? saved : [];
+    const saved = MMKVService.getObject<unknown[]>(StorageKeys.SEARCH_HISTORY, []);
+    const valid = filterValidRecentTracks(saved);
+    if (Array.isArray(saved) && valid.length !== saved.length) {
+      MMKVService.setObject(StorageKeys.SEARCH_HISTORY, valid);
+    }
+    return valid;
   });
   const [results, setResults] = useState<Track[]>([]);
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
@@ -150,21 +161,6 @@ export const SearchScreen: React.FC = () => {
     const trimmedList = next.slice(0, MAX_RECENT_SEARCHES);
     setRecentSearches(trimmedList);
     MMKVService.setObject(StorageKeys.SEARCH_HISTORY, trimmedList);
-  }, []);
-
-  const saveRecentQuery = useCallback((rawQuery: string) => {
-    const clean = (rawQuery || '').trim();
-    if (clean.length < 2) return;
-    const key = `q:${clean.toLowerCase()}`;
-    setRecentSearches((prev) => {
-      const entry: RecentSearchItem = { key, type: 'query', query: clean, savedAt: Date.now() };
-      const next: RecentSearchItem[] = [
-        entry,
-        ...prev.filter((item) => item.key !== key),
-      ].slice(0, MAX_RECENT_SEARCHES);
-      MMKVService.setObject(StorageKeys.SEARCH_HISTORY, next);
-      return next;
-    });
   }, []);
 
   const saveRecentTrack = useCallback((track: Track) => {
@@ -219,12 +215,14 @@ export const SearchScreen: React.FC = () => {
       searchInputRef.current?.blur();
       Keyboard.dismiss();
 
-      const saved = MMKVService.getObject<RecentSearchItem[]>(StorageKeys.SEARCH_HISTORY, []);
+      const saved = MMKVService.getObject<unknown[]>(StorageKeys.SEARCH_HISTORY, []);
       if (Array.isArray(saved)) {
-        setRecentSearches(saved);
-        const recentTracks = saved
-          .map((item) => item.track)
-          .filter((t): t is Track => Boolean(t?.id));
+        const valid = filterValidRecentTracks(saved);
+        if (valid.length !== saved.length) {
+          MMKVService.setObject(StorageKeys.SEARCH_HISTORY, valid);
+        }
+        setRecentSearches(valid);
+        const recentTracks = valid.map((item) => item.track);
         if (recentTracks.length > 0) {
           PlayerManager.prewarmTracks(recentTracks);
         }
@@ -307,7 +305,6 @@ export const SearchScreen: React.FC = () => {
       setArtists(searchRes.artists);
       if (searchRes.tracks.length > 0) {
         PlayerManager.prewarmTracks(searchRes.tracks);
-        saveRecentQuery(trimmed);
       }
     } catch {
       if (seq !== searchSeqRef.current) return;
@@ -498,7 +495,11 @@ export const SearchScreen: React.FC = () => {
                             track={item}
                             isActive={isActive}
                             isPlaying={isActive && isPlaying}
-                            onPress={() => handleTrackPress(item, selectedArtist.tracks, 'catalog')}
+                            onPress={() => {
+                              const willPlay = currentTrack?.id !== item.id || !isPlaying;
+                              if (willPlay) saveRecentTrack(item);
+                              handleTrackPress(item, selectedArtist.tracks, 'catalog');
+                            }}
                             onMorePress={(t) => setSelectedMenuTrack(t)}
                           />
                         </View>
@@ -602,7 +603,11 @@ export const SearchScreen: React.FC = () => {
                         track={item}
                         isActive={isActive}
                         isPlaying={isActive && isPlaying}
-                        onPress={() => handleTrackPress(item, selectedAlbum.tracks, 'album')}
+                        onPress={() => {
+                          const willPlay = currentTrack?.id !== item.id || !isPlaying;
+                          if (willPlay) saveRecentTrack(item);
+                          handleTrackPress(item, selectedAlbum.tracks, 'album');
+                        }}
                         onMorePress={(t) => setSelectedMenuTrack(t)}
                       />
                     );
@@ -637,7 +642,6 @@ export const SearchScreen: React.FC = () => {
                     style={styles.searchInput}
                     returnKeyType="search"
                     onSubmitEditing={() => {
-                      saveRecentQuery(query);
                       performSearch(query);
                     }}
                     autoFocus={false}
@@ -686,76 +690,15 @@ export const SearchScreen: React.FC = () => {
                         <View style={styles.tracksDeck}>
                           {recentSearches.map((item, idx) => {
                             const isLast = idx === recentSearches.length - 1;
-                            if (item.type === 'track' && item.track) {
-                              const track = item.track;
-                              const isActive = currentTrack?.id === track.id;
-                              const artUri =
-                                track.artwork &&
-                                !track.artwork.includes('photo-1511671782779-c97d3d27a1d4')
-                                  ? track.artwork
-                                  : track.id?.startsWith('yt_')
-                                    ? `https://i.ytimg.com/vi/${track.id.replace('yt_', '')}/hqdefault.jpg`
-                                    : undefined;
-                              return (
-                                <View
-                                  key={item.key}
-                                  style={[styles.recentRow, !isLast && styles.recentRowDivider]}
-                                >
-                                  <TouchableOpacity
-                                    activeOpacity={0.75}
-                                    onPressIn={() => PlayerManager.prewarmTrack(track)}
-                                    onPress={() => {
-                                      saveRecentTrack(track);
-                                      handleTrackPress(track, [track], 'catalog');
-                                    }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Putar ${track.title} oleh ${track.artist}`}
-                                    style={styles.recentMainTouch}
-                                  >
-                                    <View style={styles.recentArtBox}>
-                                      {artUri ? (
-                                        <Image
-                                          source={{ uri: artUri, cache: 'force-cache' }}
-                                          style={styles.recentArtImage}
-                                          alt={`Sampul ${track.title}`}
-                                        />
-                                      ) : (
-                                        <Music size={17} color={PALETTE.textMuted} />
-                                      )}
-                                    </View>
-                                    <View style={styles.recentMeta}>
-                                      <Text
-                                        numberOfLines={1}
-                                        style={[
-                                          styles.recentTitle,
-                                          isActive && styles.recentTitleActive,
-                                        ]}
-                                      >
-                                        {track.title}
-                                      </Text>
-                                      <Text numberOfLines={1} style={styles.recentSubtitle}>
-                                        {isActive ? (isPlaying ? 'Diputar · ' : 'Dijeda · ') : ''}
-                                        {track.artist}
-                                      </Text>
-                                    </View>
-                                  </TouchableOpacity>
-
-                                  <TouchableOpacity
-                                    activeOpacity={0.7}
-                                    onPress={() => removeRecentSearch(item.key)}
-                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Hapus ${track.title} dari riwayat`}
-                                    style={styles.recentRemoveBtn}
-                                  >
-                                    <X size={16} color={PALETTE.textMuted} />
-                                  </TouchableOpacity>
-                                </View>
-                              );
-                            }
-
-                            const qText = item.query || '';
-                            if (!qText) return null;
+                            const track = item.track;
+                            const isActive = currentTrack?.id === track.id;
+                            const artUri =
+                              track.artwork &&
+                              !track.artwork.includes('photo-1511671782779-c97d3d27a1d4')
+                                ? track.artwork
+                                : track.id?.startsWith('yt_')
+                                  ? `https://i.ytimg.com/vi/${track.id.replace('yt_', '')}/hqdefault.jpg`
+                                  : undefined;
                             return (
                               <View
                                 key={item.key}
@@ -763,20 +706,44 @@ export const SearchScreen: React.FC = () => {
                               >
                                 <TouchableOpacity
                                   activeOpacity={0.75}
-                                  onPress={() => executeSearch(qText)}
+                                  onPressIn={() => PlayerManager.prewarmTrack(track)}
+                                  onPress={() => {
+                                    const willPlay = currentTrack?.id !== track.id || !isPlaying;
+                                    if (willPlay) saveRecentTrack(track);
+                                    handleTrackPress(
+                                      track,
+                                      recentSearches.map((r) => r.track),
+                                      'catalog'
+                                    );
+                                  }}
                                   accessibilityRole="button"
-                                  accessibilityLabel={`Cari ulang ${qText}`}
+                                  accessibilityLabel={`Putar ${track.title} oleh ${track.artist}`}
                                   style={styles.recentMainTouch}
                                 >
-                                  <View style={styles.recentQueryIconBox}>
-                                    <Search size={17} color={PALETTE.steelAccent} />
+                                  <View style={styles.recentArtBox}>
+                                    {artUri ? (
+                                      <Image
+                                        source={{ uri: artUri, cache: 'force-cache' }}
+                                        style={styles.recentArtImage}
+                                        alt={`Sampul ${track.title}`}
+                                      />
+                                    ) : (
+                                      <Music size={17} color={PALETTE.textMuted} />
+                                    )}
                                   </View>
                                   <View style={styles.recentMeta}>
-                                    <Text numberOfLines={1} style={styles.recentTitle}>
-                                      {qText}
+                                    <Text
+                                      numberOfLines={1}
+                                      style={[
+                                        styles.recentTitle,
+                                        isActive && styles.recentTitleActive,
+                                      ]}
+                                    >
+                                      {track.title}
                                     </Text>
                                     <Text numberOfLines={1} style={styles.recentSubtitle}>
-                                      Pencarian
+                                      {isActive ? (isPlaying ? 'Diputar · ' : 'Dijeda · ') : ''}
+                                      {track.artist}
                                     </Text>
                                   </View>
                                 </TouchableOpacity>
@@ -786,7 +753,7 @@ export const SearchScreen: React.FC = () => {
                                   onPress={() => removeRecentSearch(item.key)}
                                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                                   accessibilityRole="button"
-                                  accessibilityLabel={`Hapus pencarian ${qText}`}
+                                  accessibilityLabel={`Hapus ${track.title} dari riwayat`}
                                   style={styles.recentRemoveBtn}
                                 >
                                   <X size={16} color={PALETTE.textMuted} />
@@ -1006,7 +973,8 @@ export const SearchScreen: React.FC = () => {
                               isActive={isActive}
                               isPlaying={isActive && isPlaying}
                               onPress={() => {
-                                saveRecentTrack(item);
+                                const willPlay = currentTrack?.id !== item.id || !isPlaying;
+                                if (willPlay) saveRecentTrack(item);
                                 handleTrackPress(item, results, 'catalog');
                               }}
                               onMorePress={(t) => setSelectedMenuTrack(t)}
@@ -1205,16 +1173,6 @@ const styles = StyleSheet.create({
   recentArtImage: {
     width: '100%',
     height: '100%',
-  },
-  recentQueryIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: RADIUS.sm,
-    backgroundColor: PALETTE.surfaceRecessed,
-    borderWidth: 1,
-    borderColor: PALETTE.border,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   recentMeta: {
     flex: 1,
@@ -1523,7 +1481,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(9, 12, 16, 0.86)',
+    backgroundColor: 'rgba(12, 6, 8, 0.86)',
     alignItems: 'center',
     justifyContent: 'center',
   },

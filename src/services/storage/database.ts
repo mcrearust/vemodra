@@ -227,8 +227,8 @@ export const DatabaseService = {
       if (!row) return null;
       return {
         displayName: row.display_name || 'Guest',
-        bio: row.bio || '',
-        bannerColor: row.banner_color || '#000000',
+        bio: row.bio ?? 'Selamat datang',
+        bannerColor: row.banner_color || '#3A121E',
         bannerImageUri: row.banner_image_uri || null,
         photoUri: row.photo_uri || null,
         memberSince: row.member_since || '',
@@ -262,23 +262,11 @@ export const DatabaseService = {
         );
       `);
       const existing = await this.getUserProfile();
-      let finalName = profile.displayName !== undefined ? profile.displayName : (existing?.displayName || 'Guest');
-      if (finalName === 'Guest' && existing?.displayName && existing.displayName !== 'Guest') {
-        finalName = existing.displayName;
-      }
-      let finalBio = profile.bio !== undefined ? profile.bio : (existing?.bio || '');
-      if (!finalBio && existing?.bio) {
-        finalBio = existing.bio;
-      }
-      let finalPhoto = profile.photoUri !== undefined ? profile.photoUri : (existing?.photoUri || null);
-      if (!finalPhoto && existing?.photoUri) {
-        finalPhoto = existing.photoUri;
-      }
-      let finalBannerImg = profile.bannerImageUri !== undefined ? profile.bannerImageUri : (existing?.bannerImageUri || null);
-      if (!finalBannerImg && existing?.bannerImageUri) {
-        finalBannerImg = existing.bannerImageUri;
-      }
-      let finalBannerColor = profile.bannerColor !== undefined ? profile.bannerColor : (existing?.bannerColor || '#000000');
+      const finalName = profile.displayName !== undefined ? profile.displayName : (existing?.displayName || 'Guest');
+      const finalBio = profile.bio !== undefined ? profile.bio : (existing?.bio ?? 'Selamat datang');
+      const finalPhoto = profile.photoUri !== undefined ? (profile.photoUri || null) : (existing?.photoUri || null);
+      const finalBannerImg = profile.bannerImageUri !== undefined ? (profile.bannerImageUri || null) : (existing?.bannerImageUri || null);
+      const finalBannerColor = profile.bannerColor !== undefined ? profile.bannerColor : (existing?.bannerColor || '#3A121E');
       let finalMemberSince = profile.memberSince !== undefined ? profile.memberSince : (existing?.memberSince || '');
       if (!finalMemberSince && existing?.memberSince) {
         finalMemberSince = existing.memberSince;

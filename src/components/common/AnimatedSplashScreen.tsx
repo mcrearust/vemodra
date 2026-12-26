@@ -19,7 +19,7 @@ interface AnimatedSplashScreenProps {
 }
 
 /**
- * Full-portrait pure-black (#000000) opening screen for 9:16 opening-logo-v.mp4.
+ * Full-portrait pure-black (#000000) opening screen for 9:16 opening-logo-maroon.mp4.
  * Uses TextureView with deferred playback until readyToPlay so the full 3.0s
  * logo draw animation plays smoothly without cropping or premature cutoff.
  */
@@ -53,7 +53,7 @@ export const AnimatedSplashScreen: React.FC<AnimatedSplashScreenProps> = ({
       .catch(() => {});
   }, []);
 
-  const player = useVideoPlayer(require('../../../assets/opening-logo-v.mp4'), (p) => {
+  const player = useVideoPlayer(require('../../../assets/opening-logo-maroon.mp4'), (p) => {
     p.loop = false;
     p.muted = false;
     p.volume = 1.0;

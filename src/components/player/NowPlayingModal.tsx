@@ -644,9 +644,9 @@ export const NowPlayingModal: React.FC = () => {
               />
               <LinearGradient
                 colors={[
-                  'rgba(11, 13, 16, 0.22)',
-                  'rgba(11, 13, 16, 0.46)',
-                  'rgba(11, 13, 16, 0.86)',
+                  'rgba(12, 6, 8, 0.22)',
+                  'rgba(12, 6, 8, 0.46)',
+                  'rgba(12, 6, 8, 0.86)',
                   PALETTE.base,
                 ]}
                 locations={[0, 0.45, 0.82, 1]}
@@ -933,10 +933,6 @@ export const NowPlayingModal: React.FC = () => {
                       >
                         <View style={{ height: Math.round(lyricsViewportHeight * 0.22) }} />
 
-                        <Text style={styles.lyricsHintText}>
-                          Tekan lama baris lirik untuk buat Card Lirik
-                        </Text>
-
                         {parsedLyrics.map((line, idx) => (
                           <AppleMusicLyricLine
                             key={`${line.id}_${idx}`}
@@ -962,13 +958,13 @@ export const NowPlayingModal: React.FC = () => {
                       </ScrollView>
 
                       <LinearGradient
-                        colors={[PALETTE.base, 'rgba(11, 13, 16, 0.72)', 'transparent']}
+                        colors={[PALETTE.base, 'rgba(12, 6, 8, 0.72)', 'transparent']}
                         style={styles.fullTopVignette}
                         pointerEvents="none"
                       />
 
                       <LinearGradient
-                        colors={['transparent', 'rgba(11, 13, 16, 0.72)', PALETTE.base]}
+                        colors={['transparent', 'rgba(12, 6, 8, 0.72)', PALETTE.base]}
                         style={styles.fullBottomVignette}
                         pointerEvents="none"
                       />
@@ -1138,7 +1134,7 @@ const styles = StyleSheet.create({
   modeSwitcherPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(20, 24, 29, 0.88)',
+    backgroundColor: 'rgba(34, 15, 21, 0.88)',
     borderRadius: RADIUS.full,
     padding: 3,
     borderWidth: 1,
@@ -1164,16 +1160,9 @@ const styles = StyleSheet.create({
     color: PALETTE.accentInk,
     fontWeight: TYPE_WEIGHT.bold,
   },
-  lyricsHintText: {
-    fontSize: 12,
-    fontWeight: TYPE_WEIGHT.medium,
-    color: PALETTE.textMuted,
-    paddingHorizontal: 14,
-    marginBottom: 10,
-  },
   lyricActionBackdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(9, 12, 16, 0.72)',
+    backgroundColor: 'rgba(12, 6, 8, 0.72)',
     justifyContent: 'flex-end',
     zIndex: 9999,
     elevation: 40,
@@ -1313,7 +1302,7 @@ const styles = StyleSheet.create({
   },
   trackBackground: {
     height: 5,
-    backgroundColor: 'rgba(231, 235, 237, 0.18)',
+    backgroundColor: 'rgba(246, 224, 229, 0.20)',
     borderRadius: 3,
     position: 'relative',
     overflow: 'visible',

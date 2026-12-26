@@ -8,8 +8,8 @@ import { ShadowVaultService } from '../services/storage/shadowVaultService';
 import { PlayerStats, Track } from '../types/music';
 
 const DEFAULT_NAME = 'Guest';
-const DEFAULT_BIO = '';
-const DEFAULT_BANNER = '#1D232A';
+const DEFAULT_BIO = 'Selamat datang';
+const DEFAULT_BANNER = '#3A121E';
 const AVATAR_FILE_NAME = 'vemodra_user_avatar.jpg';
 const BANNER_FILE_NAME = 'vemodra_user_banner.jpg';
 
@@ -63,9 +63,9 @@ if (globalDisplayName === 'Touch') {
 }
 let globalBio = MMKVService.getString(StorageKeys.USER_BIO, DEFAULT_BIO);
 let globalBannerColor = MMKVService.getString(StorageKeys.USER_BANNER_COLOR, DEFAULT_BANNER);
-if (globalBannerColor === '#F472B6') {
-  globalBannerColor = '#000000';
-  MMKVService.setString(StorageKeys.USER_BANNER_COLOR, '#000000');
+if (globalBannerColor === '#F472B6' || globalBannerColor === '#1D232A') {
+  globalBannerColor = DEFAULT_BANNER;
+  MMKVService.setString(StorageKeys.USER_BANNER_COLOR, DEFAULT_BANNER);
 }
 let globalBannerImageUri = MMKVService.getString(StorageKeys.USER_BANNER_IMAGE, '');
 let globalMemberSince = MMKVService.getString(StorageKeys.USER_MEMBER_SINCE, '');

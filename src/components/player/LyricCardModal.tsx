@@ -303,9 +303,9 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
               />
               <LinearGradient
                 colors={[
-                  'rgba(11, 13, 16, 0.36)',
-                  'rgba(11, 13, 16, 0.58)',
-                  'rgba(11, 13, 16, 0.82)',
+                  'rgba(12, 6, 8, 0.36)',
+                  'rgba(12, 6, 8, 0.58)',
+                  'rgba(12, 6, 8, 0.82)',
                 ]}
                 locations={[0, 0.5, 1]}
                 style={StyleSheet.absoluteFill}
@@ -378,9 +378,9 @@ export const LyricCardModal: React.FC<LyricCardModalProps> = ({
                 />
                 <LinearGradient
                   colors={[
-                    'rgba(11, 13, 16, 0.36)',
-                    'rgba(11, 13, 16, 0.58)',
-                    'rgba(11, 13, 16, 0.82)',
+                    'rgba(12, 6, 8, 0.36)',
+                    'rgba(12, 6, 8, 0.58)',
+                    'rgba(12, 6, 8, 0.82)',
                   ]}
                   locations={[0, 0.5, 1]}
                   style={StyleSheet.absoluteFill}

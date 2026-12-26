@@ -29,28 +29,22 @@ export const ShadowVaultService = {
   async saveShadowVaultSnapshot(): Promise<void> {
     try {
       let displayName = MMKVService.getString(StorageKeys.USER_DISPLAY_NAME, 'Guest');
-      let bio = MMKVService.getString(StorageKeys.USER_BIO, '');
-      let bannerColor = MMKVService.getString(StorageKeys.USER_BANNER_COLOR, '#000000');
+      let bio = MMKVService.getString(StorageKeys.USER_BIO, 'Selamat datang');
+      let bannerColor = MMKVService.getString(StorageKeys.USER_BANNER_COLOR, '#3A121E');
       let photoUri = MMKVService.getString(StorageKeys.USER_PHOTO_URI, '');
       let bannerImageUri = MMKVService.getString(StorageKeys.USER_BANNER_IMAGE, '');
       let memberSince = MMKVService.getString(StorageKeys.USER_MEMBER_SINCE, '');
 
-      // Safeguard: Do not overwrite an authentic saved vault with default values
-      if (FileSystem.documentDirectory) {
+      // Safeguard: preserve verified memberSince if empty, without resurrecting edited/deleted profile fields
+      if (FileSystem.documentDirectory && !memberSince) {
         const vaultPath = `${FileSystem.documentDirectory}${VAULT_FILE_NAME}`;
         try {
           const fileInfo = await FileSystem.getInfoAsync(vaultPath);
           if (fileInfo.exists) {
             const raw = await FileSystem.readAsStringAsync(vaultPath, { encoding: FileSystem.EncodingType.UTF8 });
             const existing = JSON.parse(raw);
-            if (existing) {
-              if (displayName === 'Guest' && existing.displayName && existing.displayName !== 'Guest') {
-                displayName = existing.displayName;
-              }
-              if (!bio && existing.bio) bio = existing.bio;
-              if (!photoUri && existing.photoUri) photoUri = existing.photoUri;
-              if (!bannerImageUri && existing.bannerImageUri) bannerImageUri = existing.bannerImageUri;
-              if (!memberSince && existing.memberSince) memberSince = existing.memberSince;
+            if (existing?.memberSince) {
+              memberSince = existing.memberSince;
             }
           }
         } catch {}

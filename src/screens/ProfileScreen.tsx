@@ -46,14 +46,14 @@ import { Track } from '../types/music';
 import { PALETTE, RADIUS, SPACING, TYPE_WEIGHT } from '../theme/colors';
 
 const BANNER_PRESETS = [
-  '#090C10',
-  '#1B222C',
-  '#2C353B',
-  '#465057',
-  '#1E293B',
-  '#25303A',
-  '#333D47',
-  '#162028',
+  '#0C0608',
+  '#261319',
+  '#3A121E',
+  '#52192A',
+  '#301420',
+  '#421626',
+  '#2C1822',
+  '#1C0C12',
 ];
 
 interface BannerColorPickerProps {
@@ -242,6 +242,9 @@ export const ProfileScreen: React.FC = () => {
     bioLabel: isEn ? 'Bio' : 'Bio',
     bioPlaceholder: isEn ? 'Write your profile bio...' : 'Tulis bio profil Anda...',
     saveQuick: isEn ? 'Save' : 'Simpan',
+    aboutHeader: isEn ? 'About App' : 'Tentang Aplikasi',
+    versionLabel: isEn ? 'Version' : 'Versi',
+    developerLabel: isEn ? 'Developer' : 'Pengembang',
   };
 
   return (
@@ -270,7 +273,7 @@ export const ProfileScreen: React.FC = () => {
             )}
 
             <LinearGradient
-              colors={['transparent', 'rgba(9, 12, 16, 0.55)', PALETTE.base]}
+              colors={['transparent', 'rgba(12, 6, 8, 0.55)', PALETTE.base]}
               locations={[0.4, 0.8, 1]}
               style={styles.bannerFade}
               pointerEvents="none"
@@ -540,6 +543,22 @@ export const ProfileScreen: React.FC = () => {
                       trackColor={{ false: PALETTE.surfaceContainerHigh, true: PALETTE.steelAccent }}
                       thumbColor={settings.audioCaching ? PALETTE.accent : PALETTE.textMuted}
                     />
+                  </View>
+                </View>
+
+                <Text style={[styles.sectionHeaderLabel, { marginTop: SPACING.xl }]}>
+                  {t.aboutHeader}
+                </Text>
+
+                <View style={styles.settingsCard}>
+                  <View style={[styles.settingRow, styles.settingRowBorder]}>
+                    <Text style={styles.settingLabel}>{t.versionLabel}</Text>
+                    <Text style={styles.langSubLabel}>v2.1.0</Text>
+                  </View>
+
+                  <View style={styles.settingRow}>
+                    <Text style={styles.settingLabel}>{t.developerLabel}</Text>
+                    <Text style={styles.langSubLabel}>Mcrearust</Text>
                   </View>
                 </View>
               </View>
@@ -843,7 +862,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: SPACING.sm,
     right: SPACING.sm,
-    backgroundColor: 'rgba(9, 12, 16, 0.78)',
+    backgroundColor: 'rgba(12, 6, 8, 0.78)',
     paddingHorizontal: SPACING.sm,
     paddingVertical: 3,
     borderRadius: 6,
@@ -861,7 +880,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: 'rgba(9, 12, 16, 0.72)',
+    backgroundColor: 'rgba(12, 6, 8, 0.72)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
@@ -1016,7 +1035,7 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: 'rgba(9, 12, 16, 0.80)',
+    backgroundColor: 'rgba(12, 6, 8, 0.80)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1159,7 +1178,7 @@ const styles = StyleSheet.create({
   },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.78)',
+    backgroundColor: 'rgba(10, 4, 6, 0.78)',
     justifyContent: 'flex-end',
   },
   sheetHandle: {

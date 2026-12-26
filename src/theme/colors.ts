@@ -1,70 +1,70 @@
 /**
- * Vemodra Design Tokens: Forged Studio (Liquid Chrome & Machined Gunmetal)
- * Sampled from logovemodranew.png:
- *   - Liquid Chrome V highlights: #F6F8FA, #EEF2F6, #D3DCE6, #C4CDD6
- *   - Anodized Steel reflection:  #8FA8C2 (WCAG AA+ on gunmetal surfaces)
- *   - Machined Gunmetal chassis:  #090C10, #0E1217, #131820, #1B222C, #242E3A
+ * Vemodra Design Tokens: Maroon Studio (Rose-Copper Chrome & Deep Velvet Maroon)
+ * Sampled from logomaroon.png:
+ *   - Rose-Copper Chrome V highlights: #FAF2F3, #F5E8EA, #E2C8CC, #D8C6CA
+ *   - Rose-Copper Accent reflection:   #DF929E (WCAG AA+ on maroon surfaces)
+ *   - Deep Velvet Maroon chassis:      #0C0608, #13090C, #1A0D11, #261319, #361B23
  */
 export const PALETTE = {
-  // Tonal Dark Hardware Surfaces
-  base: '#090C10',
-  surfaceRecessed: '#0E1217',
-  surface: '#131820',
-  surfaceElevated: '#1B222C',
-  surfaceContainerHigh: '#242E3A',
+  // Tonal Dark Maroon Surfaces
+  base: '#0C0608',
+  surfaceRecessed: '#13090C',
+  surface: '#1A0D11',
+  surfaceElevated: '#261319',
+  surfaceContainerHigh: '#361B23',
 
   // Hairline & Metallic Bevel Borders
-  border: 'rgba(220, 228, 238, 0.09)',
-  borderStrong: 'rgba(231, 235, 237, 0.20)',
-  surfaceBorder: 'rgba(220, 228, 238, 0.09)',
-  surfaceBorderStrong: 'rgba(231, 235, 237, 0.20)',
-  hairlineBorder: 'rgba(220, 228, 238, 0.09)',
+  border: 'rgba(244, 218, 224, 0.10)',
+  borderStrong: 'rgba(246, 224, 229, 0.22)',
+  surfaceBorder: 'rgba(244, 218, 224, 0.10)',
+  surfaceBorderStrong: 'rgba(246, 224, 229, 0.22)',
+  hairlineBorder: 'rgba(244, 218, 224, 0.10)',
 
-  // Primary Focal CTA: Liquid Chrome
-  accent: '#EEF2F6',
-  accentInk: '#090C10',
-  accentSoft: 'rgba(238, 242, 246, 0.14)',
-  accentSubtle: 'rgba(238, 242, 246, 0.08)',
+  // Primary Focal CTA: Rose-Tinted Chrome
+  accent: '#F5E8EA',
+  accentInk: '#0C0608',
+  accentSoft: 'rgba(245, 232, 234, 0.14)',
+  accentSubtle: 'rgba(245, 232, 234, 0.08)',
 
-  // Secondary Deliberate Accent: Anodized Cool Steel
-  steelAccent: '#8FA8C2',
-  steelSoft: 'rgba(143, 168, 194, 0.14)',
-  steelSubtle: 'rgba(143, 168, 194, 0.08)',
-  chromeBevel: '#898F97',
-  chromeHighlight: '#F2F5F8',
-  gunmetalMid: '#465057',
-  gunmetalDark: '#2C353B',
+  // Secondary Deliberate Accent: Rose-Copper Metallic
+  steelAccent: '#DF929E',
+  steelSoft: 'rgba(223, 146, 158, 0.16)',
+  steelSubtle: 'rgba(223, 146, 158, 0.09)',
+  chromeBevel: '#A67C84',
+  chromeHighlight: '#F8EFF1',
+  gunmetalMid: '#5C2434',
+  gunmetalDark: '#3D1521',
 
   // Role Aliases
-  primary: '#EEF2F6',
-  primaryLight: '#F6F8FA',
-  primaryDark: '#C4CDD6',
-  softHighlight: '#8FA8C2',
-  sliderStart: '#8FA8C2',
-  sliderEnd: '#DCE6F0',
-  editorialSurface: '#131820',
+  primary: '#F5E8EA',
+  primaryLight: '#FAF2F3',
+  primaryDark: '#D8C6CA',
+  softHighlight: '#DF929E',
+  sliderStart: '#C96578',
+  sliderEnd: '#F2CBD1',
+  editorialSurface: '#1A0D11',
 
   // Typography (WCAG AA+ verified)
-  textPrimary: '#F2F5F8',
-  textSecondary: '#C4CDD6',
-  textMuted: '#8E9BA8',
-  textSubtle: '#7F8B97',
-  zincSoft: '#C4CDD6',
-  zincMuted: '#8E9BA8',
+  textPrimary: '#F7F0F2',
+  textSecondary: '#D8C6CA',
+  textMuted: '#AA949A',
+  textSubtle: '#9E868C',
+  zincSoft: '#D8C6CA',
+  zincMuted: '#AA949A',
 
   // Semantic Destructive
-  destructive: '#F87171',
-  destructiveBg: 'rgba(248, 113, 113, 0.14)',
-  destructiveBorder: 'rgba(248, 113, 113, 0.30)',
+  destructive: '#FF7B7B',
+  destructiveBg: 'rgba(255, 123, 123, 0.14)',
+  destructiveBorder: 'rgba(255, 123, 123, 0.34)',
 
   // Scrims for artwork overlays
-  scrimTop: 'rgba(9, 12, 16, 0.22)',
-  scrimMid: 'rgba(9, 12, 16, 0.68)',
-  scrimBottom: 'rgba(9, 12, 16, 0.96)',
+  scrimTop: 'rgba(12, 6, 8, 0.22)',
+  scrimMid: 'rgba(12, 6, 8, 0.68)',
+  scrimBottom: 'rgba(12, 6, 8, 0.96)',
 
   // Surface Overlay Aliases
-  obsidianGlass: 'rgba(19, 24, 32, 0.94)',
-  glassCard: 'rgba(19, 24, 32, 0.92)',
+  obsidianGlass: 'rgba(26, 13, 17, 0.94)',
+  glassCard: 'rgba(26, 13, 17, 0.92)',
 };
 
 export const SPACING = {
@@ -93,45 +93,45 @@ export const TYPE_WEIGHT = {
 
 export const GRADIENTS = {
   midnightFade: {
-    colors: ['#17202A', '#0F141B', '#090C10'] as const,
-    locations: [0, 0.36, 1.0] as const,
+    colors: ['#2E111B', '#180A0F', '#0C0608'] as const,
+    locations: [0, 0.38, 1.0] as const,
     start: { x: 0.5, y: 0 },
     end: { x: 0.5, y: 1 },
   },
   headerWash: {
-    colors: ['#17202A', '#0F141B', '#090C10'] as const,
-    locations: [0, 0.36, 1.0] as const,
+    colors: ['#2E111B', '#180A0F', '#0C0608'] as const,
+    locations: [0, 0.38, 1.0] as const,
     start: { x: 0.5, y: 0 },
     end: { x: 0.5, y: 1 },
   },
   velvetAura: {
-    colors: ['#242E3A', '#131820', '#090C10'] as const,
+    colors: ['#3C1622', '#1A0D11', '#0C0608'] as const,
     locations: [0, 0.45, 1.0] as const,
     start: { x: 0, y: 0 },
     end: { x: 1, y: 1 },
   },
   obsidianGlass: {
-    backgroundColor: 'rgba(19, 24, 32, 0.94)',
-    borderTopColor: 'rgba(231, 235, 237, 0.20)',
+    backgroundColor: 'rgba(26, 13, 17, 0.94)',
+    borderTopColor: 'rgba(246, 224, 229, 0.22)',
     borderTopWidth: 1,
   },
   chromeButton: {
-    colors: ['#F6F8FA', '#D3DCE6'] as const,
+    colors: ['#FAF2F3', '#E2C8CC'] as const,
     start: { x: 0, y: 0 },
     end: { x: 1, y: 1 },
   },
   primaryGlow: {
-    colors: ['#F6F8FA', '#D3DCE6'] as const,
+    colors: ['#FAF2F3', '#E2C8CC'] as const,
     start: { x: 0, y: 0 },
     end: { x: 1, y: 1 },
   },
   steelProgress: {
-    colors: ['#8FA8C2', '#DCE6F0'] as const,
+    colors: ['#C96578', '#F2CBD1'] as const,
     start: { x: 0, y: 0.5 },
     end: { x: 1, y: 0.5 },
   },
   progressTrack: {
-    colors: ['#8FA8C2', '#DCE6F0'] as const,
+    colors: ['#C96578', '#F2CBD1'] as const,
     start: { x: 0, y: 0.5 },
     end: { x: 1, y: 0.5 },
   },

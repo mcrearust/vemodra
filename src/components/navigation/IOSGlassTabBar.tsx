@@ -89,7 +89,7 @@ const LiquidTabItem: React.FC<LiquidTabItemProps> = React.memo(({
     >
       <IconComponent
         size={19}
-        color={isSelected ? '#FFFFFF' : 'rgba(224, 231, 240, 0.72)'}
+        color={isSelected ? '#FFFFFF' : 'rgba(240, 220, 225, 0.74)'}
         strokeWidth={isSelected ? 2.25 : 1.75}
       />
       <Text
@@ -380,7 +380,7 @@ export const IOSGlassTabBar: React.FC<IOSGlassTabBarProps> = ({
   }));
 
   const liquidLensStyle = useAnimatedStyle(() => ({
-    opacity: lensPresence.value,
+    opacity: lensPresence.value < 0.01 ? 0 : lensPresence.value,
     transform: [
       { translateX: lensX.value },
       { scaleX: lensScaleX.value },
@@ -423,8 +423,8 @@ export const IOSGlassTabBar: React.FC<IOSGlassTabBarProps> = ({
             <LinearGradient
               colors={
                 Platform.OS === 'android'
-                  ? ['rgba(22, 26, 33, 0.38)', 'rgba(11, 15, 22, 0.50)']
-                  : ['rgba(28, 34, 42, 0.28)', 'rgba(11, 15, 22, 0.42)']
+                  ? ['rgba(36, 15, 22, 0.42)', 'rgba(16, 7, 10, 0.56)']
+                  : ['rgba(44, 18, 27, 0.30)', 'rgba(16, 7, 10, 0.44)']
               }
               start={{ x: 0.5, y: 0 }}
               end={{ x: 0.5, y: 1 }}
@@ -441,7 +441,7 @@ export const IOSGlassTabBar: React.FC<IOSGlassTabBarProps> = ({
                 style={[styles.restingPill, { width: tabWidth }, restingPillStyle]}
               >
                 <LinearGradient
-                  colors={['rgba(255, 255, 255, 0.19)', 'rgba(220, 230, 242, 0.10)']}
+                  colors={['rgba(255, 232, 238, 0.20)', 'rgba(228, 176, 188, 0.11)']}
                   start={{ x: 0.5, y: 0 }}
                   end={{ x: 0.5, y: 1 }}
                   style={StyleSheet.absoluteFill}
@@ -538,7 +538,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.24)',
     overflow: 'hidden',
-    backgroundColor: 'rgba(18, 22, 28, 0.34)',
+    backgroundColor: 'rgba(28, 12, 18, 0.38)',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.42,
@@ -569,8 +569,8 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.full,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.24)',
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 226, 234, 0.26)',
+    backgroundColor: 'rgba(255, 224, 232, 0.14)',
   },
   tabsRow: {
     flexDirection: 'row',
@@ -590,7 +590,7 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10.5,
     fontWeight: TYPE_WEIGHT.medium,
-    color: 'rgba(224, 231, 240, 0.72)',
+    color: 'rgba(240, 220, 225, 0.74)',
     marginTop: 2,
   },
   tabLabelActive: {
@@ -607,11 +607,6 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.84)',
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    shadowColor: '#FFFFFF',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 18,
     zIndex: 4,
   },
   lensChromaticRim: {

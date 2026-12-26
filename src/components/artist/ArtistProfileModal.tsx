@@ -385,7 +385,7 @@ export const ArtistProfileModal: React.FC = () => {
                       alt={`Foto ${artistDetails.name}`}
                     />
                     <LinearGradient
-                      colors={['rgba(11, 13, 16, 0.12)', 'rgba(11, 13, 16, 0.72)', PALETTE.base]}
+                      colors={['rgba(12, 6, 8, 0.12)', 'rgba(12, 6, 8, 0.72)', PALETTE.base]}
                       locations={[0, 0.56, 1]}
                       style={styles.artistHeroOverlay}
                     >
@@ -559,7 +559,7 @@ const styles = StyleSheet.create({
   },
   albumLoadingOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(11, 13, 16, 0.84)',
+    backgroundColor: 'rgba(12, 6, 8, 0.84)',
     justifyContent: 'center',
     alignItems: 'center',
     gap: SPACING.md,

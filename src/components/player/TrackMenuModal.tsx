@@ -463,7 +463,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(5, 7, 10, 0.78)',
+    backgroundColor: 'rgba(10, 4, 6, 0.78)',
   },
   sheetContainer: {
     backgroundColor: PALETTE.surfaceElevated,

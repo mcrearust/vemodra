@@ -799,7 +799,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ route }) => {
                       </View>
                     )}
                     <LinearGradient
-                      colors={['rgba(9, 12, 16, 0.12)', 'rgba(9, 12, 16, 0.88)', 'rgba(9, 12, 16, 0.96)']}
+                      colors={['rgba(12, 6, 8, 0.12)', 'rgba(12, 6, 8, 0.88)', 'rgba(12, 6, 8, 0.96)']}
                       locations={[0, 0.55, 1]}
                       style={styles.squareScrim}
                     >
@@ -1268,7 +1268,7 @@ const styles = StyleSheet.create({
     bottom: 4,
     left: 4,
     right: 4,
-    backgroundColor: 'rgba(9, 12, 16, 0.85)',
+    backgroundColor: 'rgba(12, 6, 8, 0.85)',
     borderRadius: RADIUS.sm,
     paddingVertical: 3,
     flexDirection: 'row',
@@ -1492,7 +1492,7 @@ const styles = StyleSheet.create({
   },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.78)',
+    backgroundColor: 'rgba(10, 4, 6, 0.78)',
     justifyContent: 'flex-end',
   },
   actionSheetContent: {
@@ -1557,7 +1557,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 10, 0.78)',
+    backgroundColor: 'rgba(10, 4, 6, 0.78)',
     justifyContent: 'center',
     paddingHorizontal: SPACING.xl,
   },

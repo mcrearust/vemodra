@@ -116,9 +116,9 @@ export const CanvasVideoBackdrop: React.FC<CanvasVideoBackdropProps> = ({
 
       <LinearGradient
         colors={[
-          'rgba(11, 13, 16, 0.22)',
-          'rgba(11, 13, 16, 0.46)',
-          'rgba(11, 13, 16, 0.86)',
+          'rgba(12, 6, 8, 0.22)',
+          'rgba(12, 6, 8, 0.46)',
+          'rgba(12, 6, 8, 0.86)',
           PALETTE.base,
         ]}
         locations={[0, 0.45, 0.82, 1]}

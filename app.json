@@ -3,10 +3,11 @@
     "name": "Vemodra",
     "slug": "vemodra",
     "version": "1.2.3",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#090C10",
+    "backgroundColor": "#0C0608",
     "splash": {
       "resizeMode": "contain",
       "backgroundColor": "#000000"
@@ -17,7 +18,8 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.vemodra.music",
-      "backgroundColor": "#090C10",
+      "buildNumber": "9",
+      "backgroundColor": "#0C0608",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio"
@@ -31,17 +33,18 @@
     },
     "androidNavigationBar": {
       "barStyle": "light-content",
-      "backgroundColor": "#090C10"
+      "backgroundColor": "#0C0608"
     },
     "android": {
-      "allowBackup": true,
+      "allowBackup": false,
       "usesCleartextTraffic": true,
-      "backgroundColor": "#090C10",
+      "backgroundColor": "#0C0608",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#131820"
+        "backgroundColor": "#4E1626"
       },
       "package": "com.vemodra.music",
+      "versionCode": 9,
       "permissions": [
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
@@ -94,6 +97,7 @@
         "projectId": "187cfb8f-4e8b-457a-8d46-546136f2d783"
       }
     },
-    "owner": "santadev1l"
+    "owner": "Mcrearust"
   }
 }
+
